@@ -16,3 +16,8 @@ fi
 dnf5 install -y gamescope python3-pygame
 
 systemctl enable inputplumber.service
+
+# --- Gaming session -----------------------------------------------------------
+systemctl enable atrium-autologin-init.service
+# Steam must never pop up on its own; Plan 2 starts it hidden from the session.
+rm -f /etc/xdg/autostart/steam.desktop

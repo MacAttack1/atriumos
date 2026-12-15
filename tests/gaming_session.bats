@@ -1,0 +1,66 @@
+#!/usr/bin/env bats
+
+SESSION="$BATS_TEST_DIRNAME/../system_files/usr/bin/atrium-gaming-session"
+
+setup() {
+  export HOME="$BATS_TEST_TMPDIR/home"
+  unset XDG_STATE_HOME
+  mkdir -p "$HOME" "$BATS_TEST_TMPDIR/bin"
+  STARTS="$HOME/.local/state/atrium/session-starts"
+
+  # Fake gamescope: record its arguments.
+  cat > "$BATS_TEST_TMPDIR/bin/fake-gamescope" <<EOF
+#!/usr/bin/env bash
+echo "\$@" > "$BATS_TEST_TMPDIR/gamescope.args"
+EOF
+  # Fake session switcher on PATH: record its arguments.
+  cat > "$BATS_TEST_TMPDIR/bin/atrium-session-select" <<EOF
+#!/usr/bin/env bash
+echo "\$@" > "$BATS_TEST_TMPDIR/select.args"
+EOF
+  chmod +x "$BATS_TEST_TMPDIR/bin/"*
+  export ATRIUM_GAMESCOPE="$BATS_TEST_TMPDIR/bin/fake-gamescope"
+  export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+}
+
+seed_starts() {  # seed_starts SECONDS_AGO...
+  mkdir -p "$(dirname "$STARTS")"
+  : > "$STARTS"
+  local now; now=$(date +%s)
+  for ago in "$@"; do echo $((now - ago)) >> "$STARTS"; done
+}
+
+@test "launches gamescope with launcher" {
+  run "$SESSION"
+  [ "$status" -eq 0 ]
+  grep -q -- '-- /usr/bin/atrium-launcher' "$BATS_TEST_TMPDIR/gamescope.args"
+  [ ! -e "$BATS_TEST_TMPDIR/select.args" ]
+}
+
+@test "three starts within 60s falls back to desktop" {
+  seed_starts 40 20
+  run "$SESSION"
+  [ "$(cat "$BATS_TEST_TMPDIR/select.args")" = "desktop" ]
+  [ ! -e "$BATS_TEST_TMPDIR/gamescope.args" ]
+  [ ! -s "$STARTS" ]
+}
+
+@test "old starts don't trigger fallback" {
+  seed_starts 200 130
+  run "$SESSION"
+  [ -e "$BATS_TEST_TMPDIR/gamescope.args" ]
+  [ ! -e "$BATS_TEST_TMPDIR/select.args" ]
+}
+
+@test "only the last 3 starts are kept" {
+  seed_starts 900 800 700 600 500
+  run "$SESSION"
+  [ "$(wc -l < "$STARTS")" -eq 3 ]
+}
+
+@test "garbage in starts file does not stop the session" {
+  mkdir -p "$(dirname "$STARTS")"
+  printf 'not-a-number\n\n' > "$STARTS"
+  run "$SESSION"
+  [ -e "$BATS_TEST_TMPDIR/gamescope.args" ]
+}

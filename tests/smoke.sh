@@ -52,5 +52,18 @@ check "atrium-session-select executable" test -x "$(r /usr/bin/atrium-session-se
 check "polkit action installed" test -f "$(r /usr/share/polkit-1/actions/org.atriumos.session-select.policy)"
 check "polkit rule installed" test -f "$(r /usr/share/polkit-1/rules.d/50-atriumos-session-select.rules)"
 
+# --- Task 4: gaming session -----------------------------------------------------
+check "gaming session file" test -f "$(r /usr/share/wayland-sessions/atrium-gaming.desktop)"
+check "gaming session script executable" test -x "$(r /usr/bin/atrium-gaming-session)"
+check "autologin-init executable" test -x "$(r /usr/libexec/atrium/autologin-init)"
+check "autologin-init unit" test -f "$(r /usr/lib/systemd/system/atrium-autologin-init.service)"
+if in_image; then
+  # shellcheck disable=SC2016  # expanded by the inner bash, on purpose
+  check "autologin-init enabled" bash -c '[[ $(systemctl is-enabled atrium-autologin-init.service) == enabled ]]'
+  check "no steam autostart" test ! -e /etc/xdg/autostart/steam.desktop
+else
+  check "build.sh enables autologin-init" grep -q 'systemctl enable atrium-autologin-init.service' "$REPO/build_files/build.sh"
+fi
+
 if [[ $fail -ne 0 ]]; then echo "SMOKE FAILED"; exit 1; fi
 echo "SMOKE OK"

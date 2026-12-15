@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# AtriumOS Gaming session: runs the launcher full-screen inside gamescope.
+# If the session has started 3 times within 60 seconds (the launcher or
+# gamescope keeps crashing and SDDM keeps relogging), fall back to Desktop Mode
+# instead of looping on a black screen.
+set -uo pipefail
+
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/atrium"
+starts="$state_dir/session-starts"
+mkdir -p "$state_dir"
+
+now=$(date +%s)
+{ grep -E '^[0-9]+$' "$starts" 2>/dev/null || true; echo "$now"; } | tail -n 3 > "$starts.tmp"
+mv -f "$starts.tmp" "$starts"
+
+if [[ $(wc -l < "$starts") -ge 3 ]]; then
+  oldest=$(head -n 1 "$starts")
+  if (( now - oldest <= 60 )); then
+    : > "$starts"
+    exec atrium-session-select desktop
+  fi
+fi
+
+exec "${ATRIUM_GAMESCOPE:-gamescope}" --hide-cursor-delay 3000 -- "${ATRIUM_LAUNCHER:-/usr/bin/atrium-launcher}"

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# First boot: make SDDM autologin the first human user into Gaming Mode.
+# Does nothing if an AtriumOS autologin config already exists or no human user exists.
+set -euo pipefail
+
+conf_dir="${ATRIUM_SDDM_CONF_DIR:-/etc/sddm.conf.d}"
+[[ -e "$conf_dir/zz-atrium-autologin.conf" ]] && exit 0
+
+user=$(awk -F: '
+  $3 >= 1000 && $3 < 60000 && $7 !~ /(nologin|false)$/ { print $3, $1 }
+' "${ATRIUM_PASSWD:-/etc/passwd}" | sort -n | head -n 1 | cut -d" " -f2)
+
+[[ -z "$user" ]] && exit 0
+
+ATRIUM_NO_RESTART=1 "${ATRIUM_SESSION_SELECT_ROOT:-/usr/libexec/atrium/session-select-root}" gaming "$user"
