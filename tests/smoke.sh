@@ -85,7 +85,13 @@ if in_image; then
 else
   # shellcheck disable=SC2016  # literal text searched for in build.sh
   check "build.sh records variant" grep -q 'VARIANT=${VARIANT:-standard}' "$REPO/build_files/build.sh"
-  check "iso config present" test -f "$REPO/iso/config.toml"
+  check "live ISO Containerfile present" test -f "$REPO/iso/Containerfile.live"
+  check "live build script present" test -x "$REPO/iso/src/build.sh"
+  # shellcheck disable=SC2016  # literal text searched for in build.sh
+  check "installer installs the chosen AtriumOS image" grep -q 'ostreecontainer --url=${IMAGE_REF}' "$REPO/iso/src/build.sh"
+  check "live session does not autologin into Gaming Mode" grep -q 'systemctl disable atrium-autologin-init.service' "$REPO/iso/src/build.sh"
+  check "ISO boot entries use the ISO label" bash -c "label=\$(sed -n 's/^label: *\"\\(.*\\)\"/\\1/p' '$REPO/iso/src/iso.yaml'); [[ -n \$label ]] && [[ \$(grep -c \"CDLABEL=\$label \" '$REPO/iso/src/iso.yaml') -ge 2 ]]"
+  check "iso workflow uses titanoboa" grep -q 'ublue-os/titanoboa@' "$REPO/.github/workflows/iso.yml"
   check "iso workflow present" test -f "$REPO/.github/workflows/iso.yml"
 fi
 

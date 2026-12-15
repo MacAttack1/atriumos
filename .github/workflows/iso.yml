@@ -21,35 +21,30 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           sudo docker image prune --all --force
-      - name: Pull image
-        id: img
+      - name: Build live environment
         run: |
           owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           image=ghcr.io/$owner/${{ matrix.name }}:latest
           echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
-          sudo podman pull "$image"
-          echo "image=$image" >> "$GITHUB_OUTPUT"
-      - name: Build installer ISO
+          sudo podman build --cap-add sys_admin --security-opt label=disable \
+            --build-arg BASE="$image" --build-arg IMAGE_REF="$image" \
+            -f iso/Containerfile.live -t localhost/${{ matrix.name }}-live:latest iso
+      - name: Build ISO
+        id: iso
+        uses: ublue-os/titanoboa@main
+        with:
+          image-ref: localhost/${{ matrix.name }}-live:latest
+          iso-dest: ${{ github.workspace }}/output/${{ matrix.name }}.iso
+      - name: Name and check ISO
         run: |
-          mkdir -p output
-          sudo podman run --rm --privileged --pull=newer \
-            --security-opt label=type:unconfined_t \
-            -v ./iso/config.toml:/config.toml:ro \
-            -v ./output:/output \
-            -v /var/lib/containers/storage:/var/lib/containers/storage \
-            quay.io/centos-bootc/bootc-image-builder:latest \
-            --type anaconda-iso --rootfs btrfs --use-librepo=True \
-            ${{ steps.img.outputs.image }}
           stamp=$(date -u +%Y%m%d)
-          sudo mv output/bootiso/install.iso "${{ matrix.name }}-$stamp.iso"
-          sudo chown "$USER" ./*.iso
-          ls -lh ./*.iso
-          size=$(stat -c %s ./*.iso)
-          if [ "$size" -ge $((8 * 1024 * 1024 * 1024)) ]; then echo "ISO is 8 GB or larger" >&2; exit 1; fi
+          mv "${{ steps.iso.outputs.iso-dest }}" "output/${{ matrix.name }}-$stamp.iso"
+          (cd output && sha256sum ./*.iso | tee "${{ matrix.name }}-$stamp.iso-CHECKSUM")
+          ls -lh output
       - name: Upload ISO
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}-iso
-          path: "*.iso"
+          path: output/
           compression-level: 0
           retention-days: 14

@@ -1,0 +1,10 @@
+label: "AtriumOS-Live"
+grub2:
+  timeout: 10
+  entries:
+    - name: "Install AtriumOS"
+      linux: "/images/pxeboot/vmlinuz quiet rhgb root=live:CDLABEL=AtriumOS-Live enforcing=0 rd.live.image"
+      initrd: "/images/pxeboot/initrd.img"
+    - name: "Install AtriumOS (Safe Graphics Mode)"
+      linux: "/images/pxeboot/vmlinuz quiet rhgb root=live:CDLABEL=AtriumOS-Live enforcing=0 rd.live.image nomodeset"
+      initrd: "/images/pxeboot/initrd.img"

@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 echo "== shellcheck"
-mapfile -t scripts < <(grep -rlE '^#!/usr/bin/env bash|^#!/bin/bash' build_files system_files tests 2>/dev/null || true)
+mapfile -t scripts < <(grep -rlE '^#!/usr/bin/env bash|^#!/bin/bash' build_files system_files tests iso 2>/dev/null || true)
 shellcheck -x "${scripts[@]}"
 
 if compgen -G "tests/*.bats" >/dev/null; then
