@@ -65,5 +65,9 @@ else
   check "build.sh enables autologin-init" grep -q 'systemctl enable atrium-autologin-init.service' "$REPO/build_files/build.sh"
 fi
 
+# --- Task 5: placeholder launcher -----------------------------------------------
+check "atrium-launcher executable" test -x "$(r /usr/bin/atrium-launcher)"
+check "placeholder app present" test -f "$(r /usr/lib/atrium/placeholder/app.py)"
+
 if [[ $fail -ne 0 ]]; then echo "SMOKE FAILED"; exit 1; fi
 echo "SMOKE OK"
