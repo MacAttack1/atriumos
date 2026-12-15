@@ -8,7 +8,7 @@ AtriumOS is a gaming-focused Linux OS with a unified game library. It installs f
 
 - Built on Fedora Atomic: the system is a single read-only image, updates apply on reboot, and the previous version stays available at boot if an update goes wrong.
 - Boots into Gaming Mode, a full-screen launcher. Desktop Mode (KDE Plasma) is one menu item away, and a desktop icon brings you back.
-- Two editions: **standard** (handhelds and AMD/Intel graphics) and **NVIDIA** (beta).
+- Two editions: **standard** (handhelds and AMD/Intel graphics) and **NVIDIA** (beta; open NVIDIA driver, RTX 20-series and newer).
 
 ## Building
 

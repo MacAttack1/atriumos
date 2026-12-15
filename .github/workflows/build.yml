@@ -37,7 +37,7 @@ jobs:
             bases: ghcr.io/ublue-os/kinoite-main:latest
           - name: atriumos-nvidia
             variant: nvidia
-            bases: ghcr.io/ublue-os/kinoite-nvidia:latest ghcr.io/ublue-os/kinoite-nvidia-open:latest
+            bases: ghcr.io/ublue-os/kinoite-nvidia-open:latest
     steps:
       - uses: actions/checkout@v4
       - name: Free disk space

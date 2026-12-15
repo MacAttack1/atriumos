@@ -1,6 +1,6 @@
 image := "localhost/atriumos:test"
 image_nvidia := "localhost/atriumos-nvidia:test"
-nvidia_base := env_var_or_default("NVIDIA_BASE", "ghcr.io/ublue-os/kinoite-nvidia:latest")
+nvidia_base := env_var_or_default("NVIDIA_BASE", "ghcr.io/ublue-os/kinoite-nvidia-open:latest")
 
 build:
     podman build -t {{image}} .
