@@ -7,6 +7,9 @@ COPY build_files /
 
 FROM ${BASE_IMAGE}
 ARG VARIANT=standard
+LABEL org.opencontainers.image.source=https://github.com/MacAttack1/atriumos \
+      org.opencontainers.image.title=AtriumOS \
+      org.opencontainers.image.licenses=GPL-3.0-only
 
 COPY system_files/ /
 

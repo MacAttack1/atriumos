@@ -1,7 +1,6 @@
 [Unit]
-Description=AtriumOS: autologin the first user into Gaming Mode
+Description=AtriumOS: always boot into Gaming Mode
 Before=display-manager.service
-ConditionPathExists=!/etc/sddm.conf.d/zz-atrium-autologin.conf
 
 [Service]
 Type=oneshot

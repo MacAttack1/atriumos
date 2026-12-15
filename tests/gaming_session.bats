@@ -21,6 +21,7 @@ EOF
   chmod +x "$BATS_TEST_TMPDIR/bin/"*
   export ATRIUM_GAMESCOPE="$BATS_TEST_TMPDIR/bin/fake-gamescope"
   export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  export ATRIUM_DESKTOP_FALLBACK=/bin/true
 }
 
 seed_starts() {  # seed_starts SECONDS_AGO...
@@ -63,4 +64,15 @@ seed_starts() {  # seed_starts SECONDS_AGO...
   printf 'not-a-number\n\n' > "$STARTS"
   run "$SESSION"
   [ -e "$BATS_TEST_TMPDIR/gamescope.args" ]
+}
+
+@test "if the desktop switch fails, start plasma directly instead of looping" {
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$BATS_TEST_TMPDIR/bin/atrium-session-select"
+  printf '#!/usr/bin/env bash\ntouch "%s/plasma.started"\n' "$BATS_TEST_TMPDIR" > "$BATS_TEST_TMPDIR/bin/fake-plasma"
+  chmod +x "$BATS_TEST_TMPDIR/bin/"*
+  export ATRIUM_DESKTOP_FALLBACK="$BATS_TEST_TMPDIR/bin/fake-plasma"
+  seed_starts 40 20
+  run "$SESSION"
+  [ -e "$BATS_TEST_TMPDIR/plasma.started" ]
+  [ ! -e "$BATS_TEST_TMPDIR/gamescope.args" ]
 }

@@ -17,7 +17,10 @@ if [[ $(wc -l < "$starts") -ge 3 ]]; then
   oldest=$(head -n 1 "$starts")
   if (( now - oldest <= 60 )); then
     : > "$starts"
-    exec atrium-session-select desktop
+    # Switch the autologin to Desktop for next time. If that fails (polkit not
+    # ready, etc.), still never loop: start Plasma right here in this session.
+    atrium-session-select desktop
+    exec "${ATRIUM_DESKTOP_FALLBACK:-/usr/bin/startplasma-wayland}"
   fi
 fi
 

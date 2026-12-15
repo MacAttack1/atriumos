@@ -21,7 +21,7 @@ Run on each device with the matching ISO. Use only the controller, except during
 | 4 | Return to Gaming | The "Return to Gaming Mode" desktop icon brings back the placeholder within 15 s, with no password prompt. If KDE asks whether to trust the launcher, note it. |
 | 5 | Boot default | Restart from Desktop Mode; the device boots into Gaming Mode. |
 | 6 | Crash fallback | From SSH or a text console (Ctrl+Alt+F3), run `pkill -f placeholder/app.py` three times within a minute. The device lands in Desktop Mode and doesn't loop. |
-| 7 | NVIDIA key enrollment (NVIDIA ISO only) | The blue key-enrollment screen appears once with clear instructions. After enrolling, items 1–6 pass or are logged as beta issues. |
+| 7 | NVIDIA key enrollment (NVIDIA ISO only) | After install, open Konsole in Desktop Mode and run `ujust enroll-secure-boot-key` (if that recipe is missing: `sudo mokutil --import /etc/pki/akmods/certs/akmods-ublue.der`), set a password, and reboot. The blue MOK screen appears once; choose Enroll MOK and enter the password. After that, items 1–6 pass or are logged as beta issues. Until enrolled, Gaming Mode falls back to Desktop (expected). |
 | 8 | Rollback | Run `sudo bootc upgrade`, then reboot. `bootc status` lists a rollback deployment, and the previous version appears in the boot menu. |
 | 9 | Secure Boot (standard ISO) | No key-enrollment screen appears during install or first boot. |
 

@@ -89,5 +89,12 @@ else
   check "iso workflow present" test -f "$REPO/.github/workflows/iso.yml"
 fi
 
+# --- Final review fixes ----------------------------------------------------------
+check "autologin-init runs every boot" bash -c "! grep -q ConditionPathExists '$(r /usr/lib/systemd/system/atrium-autologin-init.service)'"
+if ! in_image; then
+  check "image linked to repo" grep -q 'org.opencontainers.image.source=https://github.com/MacAttack1/atriumos' "$REPO/Containerfile"
+  check "iso job logs in to ghcr" grep -q 'podman login ghcr.io' "$REPO/.github/workflows/iso.yml"
+fi
+
 if [[ $fail -ne 0 ]]; then echo "SMOKE FAILED"; exit 1; fi
 echo "SMOKE OK"

@@ -42,10 +42,21 @@ EOF
   [ ! -e "$CONF" ]
 }
 
-@test "existing config untouched" {
+@test "every boot resets an existing config to gaming and keeps its user" {
   mkdir -p "$ATRIUM_SDDM_CONF_DIR"
   printf '[Autologin]\nUser=colby\nSession=plasma.desktop\nRelogin=true\n' > "$CONF"
   printf 'anna:x:1000:1000::/home/anna:/bin/bash\n' > "$ATRIUM_PASSWD"
   run "$INIT"
+  [ "$status" -eq 0 ]
   grep -qx 'User=colby' "$CONF"
+  grep -qx 'Session=atrium-gaming.desktop' "$CONF"
+}
+
+@test "invalid user in existing config falls back to passwd scan" {
+  mkdir -p "$ATRIUM_SDDM_CONF_DIR"
+  printf '[Autologin]\nUser=\nSession=plasma.desktop\n' > "$CONF"
+  printf 'anna:x:1000:1000::/home/anna:/bin/bash\n' > "$ATRIUM_PASSWD"
+  run "$INIT"
+  grep -qx 'User=anna' "$CONF"
+  grep -qx 'Session=atrium-gaming.desktop' "$CONF"
 }

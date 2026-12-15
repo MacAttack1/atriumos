@@ -26,6 +26,7 @@ jobs:
         run: |
           owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           image=ghcr.io/$owner/${{ matrix.name }}:latest
+          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
           sudo podman pull "$image"
           echo "image=$image" >> "$GITHUB_OUTPUT"
       - name: Build installer ISO
