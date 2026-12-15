@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# session-select-root MODE USER
+# Sets which session SDDM autologins into next (gaming | desktop) and restarts
+# the display manager. Runs as root via pkexec (see org.atriumos.session-select).
+# Exit codes: 0 ok, 2 bad arguments (config untouched).
+set -euo pipefail
+
+mode="${1:-}"
+user="${2:-}"
+
+# When called through pkexec, trust only the calling user's identity, never the
+# argument: otherwise any local user could autologin as someone else.
+if [[ -n "${PKEXEC_UID:-}" ]]; then
+  user="$(id -un "$PKEXEC_UID")"
+fi
+
+case "$mode" in
+  gaming)  session="atrium-gaming.desktop" ;;
+  desktop) session="plasma.desktop" ;;
+  *) echo "usage: session-select-root gaming|desktop USER" >&2; exit 2 ;;
+esac
+
+if [[ ! "$user" =~ ^[a-z_][a-z0-9_.-]*\$?$ ]]; then
+  echo "session-select-root: invalid user name" >&2
+  exit 2
+fi
+
+conf_dir="${ATRIUM_SDDM_CONF_DIR:-/etc/sddm.conf.d}"
+conf="$conf_dir/zz-atrium-autologin.conf"
+mkdir -p "$conf_dir"
+
+tmp="$(mktemp "$conf_dir/.zz-atrium-autologin.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
+printf '[Autologin]\nUser=%s\nSession=%s\nRelogin=true\n' "$user" "$session" > "$tmp"
+chmod 0644 "$tmp"
+mv -f "$tmp" "$conf"
+trap - EXIT
+
+if [[ "${ATRIUM_NO_RESTART:-0}" != 1 ]]; then
+  systemctl restart display-manager.service
+fi

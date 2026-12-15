@@ -1,0 +1,7 @@
+// Let the person at the device switch Gaming/Desktop mode without a password.
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.atriumos.session-select" &&
+        subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

@@ -46,5 +46,11 @@ else
   check "build.sh enables inputplumber" grep -q 'systemctl enable inputplumber.service' "$REPO/build_files/build.sh"
 fi
 
+# --- Task 3: session switching --------------------------------------------------
+check "session-select-root executable" test -x "$(r /usr/libexec/atrium/session-select-root)"
+check "atrium-session-select executable" test -x "$(r /usr/bin/atrium-session-select)"
+check "polkit action installed" test -f "$(r /usr/share/polkit-1/actions/org.atriumos.session-select.policy)"
+check "polkit rule installed" test -f "$(r /usr/share/polkit-1/rules.d/50-atriumos-session-select.rules)"
+
 if [[ $fail -ne 0 ]]; then echo "SMOKE FAILED"; exit 1; fi
 echo "SMOKE OK"
