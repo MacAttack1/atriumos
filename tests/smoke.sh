@@ -69,5 +69,12 @@ fi
 check "atrium-launcher executable" test -x "$(r /usr/bin/atrium-launcher)"
 check "placeholder app present" test -f "$(r /usr/lib/atrium/placeholder/app.py)"
 
+# --- Task 6: return to gaming --------------------------------------------------
+RTG=/usr/share/applications/atrium-return-to-gaming.desktop
+check "return-to-gaming entry exists" test -f "$(r $RTG)"
+check "return-to-gaming runs session-select" grep -qx 'Exec=atrium-session-select gaming' "$(r $RTG)"
+check "skel desktop copy matches" cmp "$(r $RTG)" "$(r /etc/skel/Desktop/atrium-return-to-gaming.desktop)"
+check "atriumos icon present" test -f "$(r /usr/share/icons/hicolor/scalable/apps/atriumos.svg)"
+
 if [[ $fail -ne 0 ]]; then echo "SMOKE FAILED"; exit 1; fi
 echo "SMOKE OK"
