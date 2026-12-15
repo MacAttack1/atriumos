@@ -96,5 +96,22 @@ if ! in_image; then
   check "iso job logs in to ghcr" grep -q 'podman login ghcr.io' "$REPO/.github/workflows/iso.yml"
 fi
 
+# --- NVIDIA layer (built from Containerfile.nvidia) --------------------------------
+if in_image; then
+  if grep -qx 'VARIANT=nvidia' /usr/share/atriumos/release; then
+    kver=$(rpm -q --queryformat '%{evr}.%{arch}' kernel-core)
+    check "nvidia kmod matches installed kernel" bash -c "find /usr/lib/modules/$kver -name 'nvidia*.ko*' | grep -q ."
+    check "initramfs built for installed kernel" test -f "/usr/lib/modules/$kver/initramfs.img"
+    check "akmods signing cert present" test -f /etc/pki/akmods/certs/akmods-ublue.der
+    check "32-bit nvidia libs for Steam" bash -c "rpm -qa | grep -q 'nvidia-driver-libs.*i686'"
+    check "only one kernel installed" bash -c "[[ \$(ls /usr/lib/modules | wc -l) == 1 ]]"
+  fi
+else
+  check "nvidia Containerfile present" test -f "$REPO/Containerfile.nvidia"
+  check "nvidia build script present" test -x "$REPO/build_files/nvidia.sh"
+  check "nvidia build keeps 32-bit libs" grep -q 'MULTILIB=1' "$REPO/build_files/nvidia.sh"
+  check "workflow resolves akmods tag" grep -q 'ostree.linux' "$REPO/.github/workflows/build.yml"
+fi
+
 if [[ $fail -ne 0 ]]; then echo "SMOKE FAILED"; exit 1; fi
 echo "SMOKE OK"

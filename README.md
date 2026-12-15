@@ -17,7 +17,7 @@ Requires Podman and [just](https://github.com/casey/just).
 ```bash
 just build          # standard image -> localhost/atriumos:test
 just smoke          # check the built image
-just build-nvidia   # NVIDIA image (set NVIDIA_BASE to override the base tag)
+just build-nvidia   # NVIDIA image: standard image + open NVIDIA driver layer
 just test           # checks that run without a container runtime
 ```
 
