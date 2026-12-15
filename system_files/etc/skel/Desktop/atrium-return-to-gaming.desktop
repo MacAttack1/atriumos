@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Return to Gaming Mode
+Comment=Go back to the AtriumOS game launcher
+Exec=atrium-session-select gaming
+Icon=atriumos
+Terminal=false
+Categories=System;

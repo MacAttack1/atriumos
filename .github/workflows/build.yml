@@ -1,0 +1,77 @@
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install test tools
+        # The runner image ships a packages.microsoft.com apt source that can return 403
+        # and break `apt-get update`; this job needs nothing from it.
+        run: |
+          grep -rl packages.microsoft.com /etc/apt/sources.list.d/ | xargs -r sudo rm -f
+          sudo apt-get update && sudo apt-get install -y bats shellcheck desktop-file-utils python3-pytest python3-pygame
+      - name: Local checks
+        run: tests/run-local.sh
+
+  image:
+    needs: checks
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: atriumos
+            variant: standard
+          - name: atriumos-nvidia
+            variant: nvidia
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Build standard image
+        run: |
+          podman build \
+            --build-arg BASE_IMAGE=ghcr.io/ublue-os/kinoite-main:latest \
+            --build-arg VARIANT=standard \
+            -t localhost/atriumos:test .
+      - name: Resolve NVIDIA driver tag
+        if: matrix.variant == 'nvidia'
+        id: akmods
+        run: |
+          fedora=$(podman run --rm localhost/atriumos:test rpm -E %fedora)
+          podman pull -q "ghcr.io/ublue-os/akmods:main-$fedora" >/dev/null
+          kernel=$(podman image inspect --format '{{ index .Labels "ostree.linux" }}' "ghcr.io/ublue-os/akmods:main-$fedora")
+          test -n "$kernel"
+          echo "tag=main-$fedora-$kernel" | tee -a "$GITHUB_OUTPUT"
+      - name: Build NVIDIA layer
+        if: matrix.variant == 'nvidia'
+        run: |
+          podman build -f Containerfile.nvidia \
+            --build-arg BASE=localhost/atriumos:test \
+            --build-arg AKMODS_TAG=${{ steps.akmods.outputs.tag }} \
+            -t localhost/atriumos-nvidia:test .
+      - name: Smoke test
+        run: tests/smoke.sh localhost/${{ matrix.name }}:test
+      - name: Push to GHCR
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          dest=ghcr.io/$owner/${{ matrix.name }}
+          stamp=$(date -u +%Y%m%d)
+          for tag in latest "$stamp"; do
+            podman tag localhost/${{ matrix.name }}:test "$dest:$tag"
+            podman push "$dest:$tag"
+          done

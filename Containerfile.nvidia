@@ -1,0 +1,26 @@
+# AtriumOS NVIDIA edition (beta): the standard AtriumOS image plus NVIDIA's open
+# kernel driver, using Universal Blue's prebuilt, signed driver packages.
+#
+# AKMODS_TAG is "<flavor>-<fedora>-<kernel>", e.g. main-45-6.17.9-300.fc45.x86_64.
+# The kernel is swapped for the exact one the drivers were built against.
+# CI works the tag out; locally: `just build-nvidia`.
+ARG BASE=localhost/atriumos:test
+ARG AKMODS_TAG
+
+FROM ghcr.io/ublue-os/akmods:${AKMODS_TAG} AS akmods
+FROM ghcr.io/ublue-os/akmods-nvidia-open:${AKMODS_TAG} AS akmods-nvidia-open
+
+FROM scratch AS ctx
+COPY build_files /
+
+FROM ${BASE}
+
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=bind,from=akmods,src=/kernel-rpms,dst=/tmp/kernel-rpms \
+    --mount=type=bind,from=akmods-nvidia-open,src=/rpms,dst=/tmp/rpms/nvidia \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=tmpfs,dst=/var/log \
+    --mount=type=tmpfs,dst=/boot \
+    /ctx/nvidia.sh
+
+RUN bootc container lint

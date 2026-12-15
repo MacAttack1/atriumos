@@ -1,0 +1,5 @@
+[Desktop Entry]
+Name=AtriumOS Gaming
+Comment=Full-screen game launcher
+Exec=/usr/bin/atrium-gaming-session
+Type=Application

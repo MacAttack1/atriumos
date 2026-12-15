@@ -1,0 +1,10 @@
+[Unit]
+Description=AtriumOS: always boot into Gaming Mode
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/atrium/autologin-init
+
+[Install]
+WantedBy=multi-user.target

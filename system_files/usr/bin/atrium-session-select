@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# atrium-session-select gaming|desktop — switch between Gaming Mode and Desktop Mode.
+set -euo pipefail
+
+case "${1:-}" in
+  gaming|desktop) ;;
+  *) echo "usage: atrium-session-select gaming|desktop" >&2; exit 2 ;;
+esac
+
+exec pkexec /usr/libexec/atrium/session-select-root "$1" "$(id -un)"

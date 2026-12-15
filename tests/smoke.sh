@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# AtriumOS smoke test.
+#   tests/smoke.sh IMAGE        full check inside a built image (podman; used in CI)
+#   tests/smoke.sh --root DIR   file-level checks against a source tree (local dev)
+set -euo pipefail
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+
+if [[ "${1:-}" == "--root" ]]; then
+  MODE=root
+  ROOT="${2:?--root needs a directory}"
+else
+  MODE=image
+  IMAGE="${1:?usage: smoke.sh IMAGE | --root DIR}"
+fi
+
+fail=0
+check() {  # check "description" command...
+  local desc="$1"; shift
+  if "$@" >/dev/null 2>&1; then echo "ok   $desc"; else echo "FAIL $desc"; fail=1; fi
+}
+
+if [[ "$MODE" == image ]]; then
+  # Run the in-image half of this script inside the container.
+  podman run --rm -v "$REPO/tests:/tests:ro,z" "$IMAGE" bash /tests/smoke.sh --root /
+  exit $?
+fi
+
+r() { printf '%s%s' "${ROOT%/}" "$1"; }
+in_image() { [[ "$ROOT" == "/" ]]; }
+
+# --- Task 1: identity ---------------------------------------------------------
+check "release file names AtriumOS" grep -qx 'NAME=AtriumOS' "$(r /usr/share/atriumos/release)"
+if in_image; then
+  check "bootc container lint" bootc container lint
+fi
+
+# --- Task 2: gaming packages --------------------------------------------------
+PKGS=(gamescope inputplumber python3-pygame)
+if in_image; then
+  for p in "${PKGS[@]}"; do check "package $p installed" rpm -q "$p"; done
+  # shellcheck disable=SC2016  # expanded by the inner bash, on purpose
+  check "inputplumber enabled" bash -c '[[ $(systemctl is-enabled inputplumber.service) == enabled ]]'
+else
+  for p in "${PKGS[@]}"; do check "build.sh installs $p" grep -qE "dnf5 install .*\b$p\b" "$REPO/build_files/build.sh"; done
+  check "build.sh enables inputplumber" grep -q 'systemctl enable inputplumber.service' "$REPO/build_files/build.sh"
+fi
+
+# --- Task 3: session switching --------------------------------------------------
+check "session-select-root executable" test -x "$(r /usr/libexec/atrium/session-select-root)"
+check "atrium-session-select executable" test -x "$(r /usr/bin/atrium-session-select)"
+check "polkit action installed" test -f "$(r /usr/share/polkit-1/actions/org.atriumos.session-select.policy)"
+check "polkit rule installed" test -f "$(r /usr/share/polkit-1/rules.d/50-atriumos-session-select.rules)"
+
+# --- Task 4: gaming session -----------------------------------------------------
+check "gaming session file" test -f "$(r /usr/share/wayland-sessions/atrium-gaming.desktop)"
+check "gaming session script executable" test -x "$(r /usr/bin/atrium-gaming-session)"
+check "autologin-init executable" test -x "$(r /usr/libexec/atrium/autologin-init)"
+check "autologin-init unit" test -f "$(r /usr/lib/systemd/system/atrium-autologin-init.service)"
+if in_image; then
+  # shellcheck disable=SC2016  # expanded by the inner bash, on purpose
+  check "autologin-init enabled" bash -c '[[ $(systemctl is-enabled atrium-autologin-init.service) == enabled ]]'
+  check "no steam autostart" test ! -e /etc/xdg/autostart/steam.desktop
+else
+  check "build.sh enables autologin-init" grep -q 'systemctl enable atrium-autologin-init.service' "$REPO/build_files/build.sh"
+fi
+
+# --- Task 5: placeholder launcher -----------------------------------------------
+check "atrium-launcher executable" test -x "$(r /usr/bin/atrium-launcher)"
+check "placeholder app present" test -f "$(r /usr/lib/atrium/placeholder/app.py)"
+
+# --- Task 6: return to gaming --------------------------------------------------
+RTG=/usr/share/applications/atrium-return-to-gaming.desktop
+check "return-to-gaming entry exists" test -f "$(r $RTG)"
+check "return-to-gaming runs session-select" grep -qx 'Exec=atrium-session-select gaming' "$(r $RTG)"
+check "skel desktop copy matches" cmp "$(r $RTG)" "$(r /etc/skel/Desktop/atrium-return-to-gaming.desktop)"
+check "atriumos icon present" test -f "$(r /usr/share/icons/hicolor/scalable/apps/atriumos.svg)"
+
+# --- Task 7: variants ------------------------------------------------------------
+if in_image; then
+  check "release records variant" grep -qE '^VARIANT=(standard|nvidia)$' /usr/share/atriumos/release
+  if grep -qx 'VARIANT=nvidia' /usr/share/atriumos/release; then
+    check "nvidia driver present" bash -c 'rpm -q nvidia-driver || rpm -qa | grep -q kmod-nvidia'
+  fi
+else
+  # shellcheck disable=SC2016  # literal text searched for in build.sh
+  check "build.sh records variant" grep -q 'VARIANT=${VARIANT:-standard}' "$REPO/build_files/build.sh"
+  check "iso config present" test -f "$REPO/iso/config.toml"
+  check "iso workflow present" test -f "$REPO/.github/workflows/iso.yml"
+fi
+
+# --- Final review fixes ----------------------------------------------------------
+check "autologin-init runs every boot" bash -c "! grep -q ConditionPathExists '$(r /usr/lib/systemd/system/atrium-autologin-init.service)'"
+if ! in_image; then
+  check "image linked to repo" grep -q 'org.opencontainers.image.source=https://github.com/MacAttack1/atriumos' "$REPO/Containerfile"
+  check "iso job logs in to ghcr" grep -q 'podman login ghcr.io' "$REPO/.github/workflows/iso.yml"
+fi
+
+# --- NVIDIA layer (built from Containerfile.nvidia) --------------------------------
+if in_image; then
+  if grep -qx 'VARIANT=nvidia' /usr/share/atriumos/release; then
+    kver=$(rpm -q --queryformat '%{evr}.%{arch}' kernel-core)
+    check "nvidia kmod matches installed kernel" bash -c "find /usr/lib/modules/$kver -name 'nvidia*.ko*' | grep -q ."
+    check "initramfs built for installed kernel" test -f "/usr/lib/modules/$kver/initramfs.img"
+    check "akmods signing cert present" test -f /etc/pki/akmods/certs/akmods-ublue.der
+    check "32-bit nvidia libs for Steam" bash -c "rpm -qa | grep -q 'nvidia-driver-libs.*i686'"
+    check "only one kernel installed" bash -c "[[ \$(ls /usr/lib/modules | wc -l) == 1 ]]"
+  fi
+else
+  check "nvidia Containerfile present" test -f "$REPO/Containerfile.nvidia"
+  check "nvidia build script present" test -x "$REPO/build_files/nvidia.sh"
+  check "nvidia build keeps 32-bit libs" grep -q 'MULTILIB=1' "$REPO/build_files/nvidia.sh"
+  check "workflow resolves akmods tag" grep -q 'ostree.linux' "$REPO/.github/workflows/build.yml"
+fi
+
+if [[ $fail -ne 0 ]]; then echo "SMOKE FAILED"; exit 1; fi
+echo "SMOKE OK"
