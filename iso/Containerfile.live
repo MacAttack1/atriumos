@@ -5,6 +5,5 @@ ARG BASE=ghcr.io/macattack1/atriumos:latest
 FROM ${BASE}
 ARG IMAGE_REF=ghcr.io/macattack1/atriumos:latest
 COPY src /src
-RUN --mount=type=cache,target=/var/tmp/libdnf5,id=libdnf5 \
-    IMAGE_REF="${IMAGE_REF}" /src/build.sh
+RUN IMAGE_REF="${IMAGE_REF}" /src/build.sh
 RUN rm -rf /src
