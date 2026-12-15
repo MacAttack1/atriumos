@@ -21,3 +21,6 @@ systemctl enable inputplumber.service
 systemctl enable atrium-autologin-init.service
 # Steam must never pop up on its own; Plan 2 starts it hidden from the session.
 rm -f /etc/xdg/autostart/steam.desktop
+
+# --- Variant --------------------------------------------------------------------
+echo "VARIANT=${VARIANT:-standard}" >> /usr/share/atriumos/release

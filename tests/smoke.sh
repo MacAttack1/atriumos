@@ -76,5 +76,18 @@ check "return-to-gaming runs session-select" grep -qx 'Exec=atrium-session-selec
 check "skel desktop copy matches" cmp "$(r $RTG)" "$(r /etc/skel/Desktop/atrium-return-to-gaming.desktop)"
 check "atriumos icon present" test -f "$(r /usr/share/icons/hicolor/scalable/apps/atriumos.svg)"
 
+# --- Task 7: variants ------------------------------------------------------------
+if in_image; then
+  check "release records variant" grep -qE '^VARIANT=(standard|nvidia)$' /usr/share/atriumos/release
+  if grep -qx 'VARIANT=nvidia' /usr/share/atriumos/release; then
+    check "nvidia driver present" bash -c 'rpm -q nvidia-driver || rpm -qa | grep -q kmod-nvidia'
+  fi
+else
+  # shellcheck disable=SC2016  # literal text searched for in build.sh
+  check "build.sh records variant" grep -q 'VARIANT=${VARIANT:-standard}' "$REPO/build_files/build.sh"
+  check "iso config present" test -f "$REPO/iso/config.toml"
+  check "iso workflow present" test -f "$REPO/.github/workflows/iso.yml"
+fi
+
 if [[ $fail -ne 0 ]]; then echo "SMOKE FAILED"; exit 1; fi
 echo "SMOKE OK"
