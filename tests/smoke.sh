@@ -35,5 +35,16 @@ if in_image; then
   check "bootc container lint" bootc container lint
 fi
 
+# --- Task 2: gaming packages --------------------------------------------------
+PKGS=(gamescope inputplumber python3-pygame)
+if in_image; then
+  for p in "${PKGS[@]}"; do check "package $p installed" rpm -q "$p"; done
+  # shellcheck disable=SC2016  # expanded by the inner bash, on purpose
+  check "inputplumber enabled" bash -c '[[ $(systemctl is-enabled inputplumber.service) == enabled ]]'
+else
+  for p in "${PKGS[@]}"; do check "build.sh installs $p" grep -qE "dnf5 install .*\b$p\b" "$REPO/build_files/build.sh"; done
+  check "build.sh enables inputplumber" grep -q 'systemctl enable inputplumber.service' "$REPO/build_files/build.sh"
+fi
+
 if [[ $fail -ne 0 ]]; then echo "SMOKE FAILED"; exit 1; fi
 echo "SMOKE OK"
