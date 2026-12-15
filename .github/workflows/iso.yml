@@ -29,6 +29,8 @@ jobs:
           sudo podman build --cap-add sys_admin --security-opt label=disable \
             --build-arg BASE="$image" --build-arg IMAGE_REF="$image" \
             -f iso/Containerfile.live -t localhost/${{ matrix.name }}-live:latest iso
+      - name: Prepare output folder
+        run: mkdir -p output
       - name: Build ISO
         id: iso
         uses: ublue-os/titanoboa@main
