@@ -6,7 +6,7 @@ const game: Game = { id: "steam:620", store: "steam", appId: "620", title: "Port
   art: { portrait: "", hero: "" } };
 
 function setup(withInput = true) {
-  let apps: number[] = [];
+  let apps: number[] | null = [];
   let t = 1000;
   const gamescope = {
     showOverlay: vi.fn(async () => {}), focusApp: vi.fn(async () => {}), focusLauncher: vi.fn(async () => {}),
@@ -19,8 +19,11 @@ function setup(withInput = true) {
     gamescope: gamescope as never, input: withInput ? (input as never) : null, steam: steam as never,
     windowId: 42, now: () => t, emit: (s) => emitted.push(s),
   });
-  return { c, gamescope, input, steam, emitted, setApps: (a: number[]) => { apps = a; }, advance: (ms: number) => { t += ms; } };
+  return { c, gamescope, input, steam, emitted, setApps: (a: number[] | null) => { apps = a; }, advance: (ms: number) => { t += ms; } };
 }
+
+/** The game window is gone: three polls in a row that read the list and did not find it. */
+const gone = async (s: { c: SessionController }) => { for (let i = 0; i < 3; i++) await s.c.tick(); };
 
 describe("SessionController", () => {
   it("starts at home", () => { expect(setup().c.state).toEqual({ kind: "home" }); });
@@ -109,7 +112,7 @@ describe("SessionController", () => {
     await s.c.onInput("home");
     s.c.setModal(true);
     s.setApps([]);
-    await s.c.tick();
+    await gone(s);
     expect(s.c.state.kind).toBe("home");
     s.setApps([620]);
     await s.c.launch(game); await s.c.tick();
@@ -146,12 +149,34 @@ describe("SessionController", () => {
       const s = await inGame();
       if (open) await s.c.onInput("home");
       s.setApps([]); s.input.setMode.mockClear(); s.gamescope.showOverlay.mockClear();
-      await s.c.tick();
+      await gone(s);
       expect(s.c.state).toEqual({ kind: "home" });
       expect(s.gamescope.focusLauncher).toHaveBeenCalled();
       expect(s.gamescope.showOverlay).toHaveBeenCalledWith(42, false);
       expect(s.input.setMode).toHaveBeenCalledWith("all");
     }
+  });
+
+  it("one failed poll (xprop error or timeout) does not end the session", async () => {
+    for (const open of [false, true]) {
+      const s = await inGame();
+      if (open) await s.c.onInput("home");
+      s.setApps(null);
+      for (let i = 0; i < 10; i++) await s.c.tick();
+      expect(s.c.state.kind).toBe(open ? "overlay" : "inGame");
+      expect(s.gamescope.focusLauncher).not.toHaveBeenCalled();
+    }
+  });
+
+  it("the game window briefly missing (launcher-to-game handoff) does not end the session", async () => {
+    const s = await inGame();
+    s.setApps([]); await s.c.tick(); await s.c.tick();
+    s.setApps(null); await s.c.tick(); // a failed poll neither counts nor clears
+    s.setApps([620]); await s.c.tick();
+    s.setApps([]); await s.c.tick(); await s.c.tick();
+    expect(s.c.state.kind).toBe("inGame");
+    await s.c.tick();
+    expect(s.c.state).toEqual({ kind: "home" });
   });
 
   it("launch with no window times out to home after 90s", async () => {
@@ -171,7 +196,7 @@ describe("SessionController", () => {
     await s.c.onInput("home");
     expect(s.c.state.kind).toBe("overlay");
     await s.c.onInput("back");
-    s.setApps([]); await s.c.tick();
+    s.setApps([]); await gone(s);
     expect(s.c.state.kind).toBe("home");
   });
 
@@ -187,7 +212,7 @@ describe("SessionController", () => {
   it("emits every state", async () => {
     const s = setup(); s.setApps([620]);
     await s.c.launch(game); await s.c.tick(); await s.c.onInput("home"); await s.c.onInput("back");
-    s.setApps([]); await s.c.tick();
+    s.setApps([]); await gone(s);
     expect(s.emitted.map((e) => e.kind)).toEqual(["launching", "inGame", "overlay", "inGame", "home"]);
   });
 
@@ -220,7 +245,7 @@ describe("SessionController stale async steps", () => {
     const d = deferred<void>();
     s.steam.closeGame.mockImplementationOnce(() => d.p);
     const closing = s.c.closeGame();
-    s.setApps([]); await s.c.tick();
+    s.setApps([]); await gone(s);
     expect(s.c.state.kind).toBe("home");
     await s.c.launch({ ...game, appId: "7", id: "steam:7" });
     d.res(); await closing;

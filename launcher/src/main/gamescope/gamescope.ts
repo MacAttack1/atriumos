@@ -52,9 +52,11 @@ export class Gamescope {
     await this.xprop(["-root", "-remove", "GAMESCOPECTRL_BASELAYER_WINDOW"]);
   }
 
-  private async readCardinals(target: string[], atom: string): Promise<number[]> {
-    const r = await this.xprop([...target, atom]);
-    if (r.code !== 0) return [];
+  /** The property's numbers; [] when it is not set; null when xprop failed (unknown). */
+  private async readCardinals(target: string[], atom: string): Promise<number[] | null> {
+    let r: Awaited<ReturnType<Runner>>;
+    try { r = await this.xprop([...target, atom]); } catch { return null; }
+    if (r.code !== 0) return null;
     const m = /\(CARDINAL\)\s*=\s*(.+)/.exec(r.stdout);
     if (!m) return [];
     return m[1]
@@ -64,13 +66,14 @@ export class Gamescope {
       .map(Number);
   }
 
-  focusableApps(): Promise<number[]> {
+  /** App ids gamescope can focus; null when the read failed or timed out (not the same as "none"). */
+  focusableApps(): Promise<number[] | null> {
     return this.readCardinals(["-root"], "GAMESCOPE_FOCUSABLE_APPS");
   }
 
   async findWindowByClass(cls: string): Promise<number | null> {
     const want = cls.toLowerCase();
-    const ids = await this.readCardinals(["-root"], "GAMESCOPE_FOCUSABLE_WINDOWS");
+    const ids = (await this.readCardinals(["-root"], "GAMESCOPE_FOCUSABLE_WINDOWS")) ?? [];
     for (const id of ids) {
       const r = await this.xprop([...this.win(id), "WM_CLASS"]);
       if (r.code !== 0) continue;

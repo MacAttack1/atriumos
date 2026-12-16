@@ -71,14 +71,17 @@ describe("Gamescope", () => {
     expect(calls[0].timeoutMs).toBe(2000);
   });
 
-  it("focusableApps -> [] on not found, exit 1, timeout", async () => {
-    for (const r of [
-      { code: 0, stdout: "GAMESCOPE_FOCUSABLE_APPS:  not found.\n" },
-      { code: 1, stdout: "" },
-      { code: 124, stdout: "" },
-    ]) {
-      expect(await new Gamescope(fake({ GAMESCOPE_FOCUSABLE_APPS: r }).run).focusableApps()).toEqual([]);
+  it("focusableApps -> [] when the property is not set (a successful read)", async () => {
+    const r = { code: 0, stdout: "GAMESCOPE_FOCUSABLE_APPS:  not found.\n" };
+    expect(await new Gamescope(fake({ GAMESCOPE_FOCUSABLE_APPS: r }).run).focusableApps()).toEqual([]);
+  });
+
+  it("focusableApps -> null (unknown, not absent) when xprop fails or times out", async () => {
+    for (const r of [{ code: 1, stdout: "" }, { code: 124, stdout: "" }]) {
+      expect(await new Gamescope(fake({ GAMESCOPE_FOCUSABLE_APPS: r }).run).focusableApps()).toBeNull();
     }
+    const throws = async () => { throw new Error("spawn failed"); };
+    expect(await new Gamescope(throws as never).focusableApps()).toBeNull();
   });
 
   it("findWindowByClass matches case-insensitively on either string, skipping unreadable", async () => {

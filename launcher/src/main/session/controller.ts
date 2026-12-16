@@ -16,6 +16,9 @@ export interface ControllerDeps {
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/** Successful polls in a row without the game's window before a running session ends. */
+const ABSENT_POLLS_TO_END = 3;
+
 /** State machine: home | launching | inGame | overlay. */
 export class SessionController {
   state: SessionState = { kind: "home" };
@@ -24,6 +27,7 @@ export class SessionController {
   private appId: string | null = null;
   private connecting = false;
   private ticking = false;
+  private absentPolls = 0; // successful polls in a row where the running game's window was missing
   private modal = false; // a renderer modal (Quick Menu) is open over the overlay panel
   private token = 0; // bumped on every launch/reset; stale async steps bail out
 
@@ -94,11 +98,14 @@ export class SessionController {
       if (s.kind === "home" || appId === null) return;
       const apps = await this.d.gamescope.focusableApps();
       if (tok !== this.token || this.state !== s) return; // session changed during the poll
-      const present = apps.includes(Number(appId));
+      // null: the read failed or timed out, which says nothing about the game. It neither counts nor clears.
+      const present = apps === null ? null : apps.includes(Number(appId));
       if (s.kind === "launching") {
-        if (present) this.set({ kind: "inGame", gameId: s.gameId });
+        if (present) { this.absentPolls = 0; this.set({ kind: "inGame", gameId: s.gameId }); }
         else if (this.d.now() - s.since >= this.launchTimeoutMs) await this.reset();
-      } else if (!present) {
+      } else if (present === true) {
+        this.absentPolls = 0;
+      } else if (present === false && ++this.absentPolls >= ABSENT_POLLS_TO_END) {
         await this.reset();
       }
     } finally {
@@ -119,6 +126,7 @@ export class SessionController {
 
   private async reset(): Promise<void> {
     this.token++;
+    this.absentPolls = 0;
     const tok = this.token;
     this.appId = null;
     this.set({ kind: "home" });
