@@ -32,6 +32,10 @@ export function App() {
   const [accent, setAccent] = useState(loadAccent);
   const [update, setUpdate] = useState<UpdateState | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
+  // True while Steam's sign-in window is up. Input belongs to that window (InputPlumber is in pass mode),
+  // so this launcher must not act on the same presses; read through the ref inside the input handler.
+  const [connecting, setConnecting] = useState(false);
+  const connectingRef = useRef(false);
   const updateBusyRef = useRef(false);
   // Set when the Home banner sends the user to Settings, so Settings opens on the Updates action.
   const focusUpdates = useRef(false);
@@ -117,12 +121,20 @@ export function App() {
   const chooseAccent = (c: string) => { setAccent(c); saveAccent(c); applyAccent(c); };
   // After sign-in, Steam's state and the library both change (on a fresh device the library appears now).
   const connect = () => {
-    api.connectSteam().then(() => { loadSteam(); loadLibrary(); }, (e) => console.error("atrium: connectSteam failed", e));
+    if (connectingRef.current) return;
+    connectingRef.current = true;
+    setConnecting(true);
+    const done = () => { connectingRef.current = false; setConnecting(false); };
+    api.connectSteam().then(
+      () => { done(); loadSteam(); loadLibrary(); },
+      (e) => { done(); console.error("atrium: connectSteam failed", e); },
+    );
   };
   const play = (g: Game) => { void api.launch(g.id); };
   const switchTab = (t: Tab) => { focusUpdates.current = false; setPage(null); setTab(t); };
 
   useInput((a: InputAction) => {
+    if (connectingRef.current) return; // Steam's sign-in has the input; Guide cancels it in the main process
     const kind = session.kind;
     if (kind === "inGame" || kind === "launching") return; // the game (or its start-up) has the screen
 
@@ -194,6 +206,12 @@ export function App() {
           onRestart={restartToUpdate} loadChangelog={(a, b) => api.changelog(a, b)} />
       )}
       {quick}
+      {connecting && (
+        <div className="signin-notice" role="status">
+          <p>Sign in to Steam in the window above.</p>
+          <p className="signin-hint">Press Home to cancel.</p>
+        </div>
+      )}
     </div>
   );
 }
