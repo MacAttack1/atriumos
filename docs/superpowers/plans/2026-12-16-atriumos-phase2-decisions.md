@@ -2,9 +2,11 @@
 
 Recorded while building Plan 2 (launcher core, Steam, OS updates). Each decision ends with what it costs if it was wrong.
 
-## Open: fix before merge
+## Resolved after the final review
 
-- **N1:** while Steam's one-time sign-in window is showing, the launcher's backup controller input (the browser Gamepad API) may act on the same button presses as Steam's login. On a device with installed games, that can open a game page or start a game behind the login. Small fix: ignore launcher input while Connect Steam is in progress.
+- **N1, fixed (commit bcfdde0):** while Steam's sign-in window is open, the launcher now ignores all controller and keyboard input and shows "Sign in to Steam in the window above. Press Home to cancel." Reviewed: addressed.
+- Minor (deferred): the sign-in flag is set before the connect call; a synchronous throw (not possible with Electron IPC today) would leave it set.
+- Minor (deferred): mouse clicks still pass through the sign-in notice; the launcher is controller-driven.
 
 ## Decisions (in order)
 
