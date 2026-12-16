@@ -21,6 +21,16 @@ if [[ $inputplumber_installed != 1 ]]; then
 fi
 dnf5 install -y gamescope kdialog
 
+# Steam is in RPM Fusion nonfree (which requires the free release too). Enable them only
+# when the enabled repos can't already provide it.
+if ! dnf5 install -y steam; then
+  fedora_release=$(rpm -E %fedora)
+  dnf5 install -y \
+    "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-${fedora_release}.noarch.rpm" \
+    "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-${fedora_release}.noarch.rpm"
+  dnf5 install -y steam
+fi
+
 systemctl enable inputplumber.service
 
 # --- Launcher ---------------------------------------------------------------------
@@ -33,7 +43,8 @@ chmod 4755 /usr/lib/atrium/launcher/chrome-sandbox
 
 # --- Gaming session -----------------------------------------------------------
 systemctl enable atrium-autologin-init.service
-# Steam must never pop up on its own; Plan 2 starts it hidden from the session.
+# Steam must never pop up on its own (the package may ship an autostart entry);
+# the launcher starts it hidden. Keep this after the steam install.
 rm -f /etc/xdg/autostart/steam.desktop
 
 # --- Variant --------------------------------------------------------------------
