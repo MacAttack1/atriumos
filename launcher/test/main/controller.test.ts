@@ -318,7 +318,7 @@ describe("SessionController.connectSteam", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  function mk(opts: { windowAfter?: number; signedInAfter?: number }) {
+  function mk(opts: { windowAfter?: number; signedInAfter?: number; input?: { setMode: ReturnType<typeof vi.fn> } }) {
     let elapsed = 0;
     const tm = setInterval(() => {}, 1e9); clearInterval(tm);
     const gamescope = {
@@ -332,7 +332,7 @@ describe("SessionController.connectSteam", () => {
         signedIn: opts.signedInAfter !== undefined && Date.now() - start >= opts.signedInAfter })),
     };
     void elapsed;
-    const c = new SessionController({ gamescope: gamescope as never, input: null, steam: steam as never,
+    const c = new SessionController({ gamescope: gamescope as never, input: (opts.input ?? null) as never, steam: steam as never,
       windowId: 1, now: () => Date.now(), emit: () => {} });
     return { c, gamescope, steam };
   }
@@ -386,6 +386,35 @@ describe("SessionController.connectSteam", () => {
     await c.connectSteam();
     expect(steam.connect).not.toHaveBeenCalled();
     expect(gamescope.focusLauncher).not.toHaveBeenCalled();
+  });
+
+  it("while Steam's sign-in is up the controller drives it (pass mode); Guide cancels and restores the launcher (I8)", async () => {
+    const input = { setMode: vi.fn(async (_m: string) => {}) };
+    const { c, gamescope, steam } = mk({ windowAfter: 0, input });
+    let done = false;
+    const p = c.connectSteam().then(() => { done = true; });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(gamescope.focusWindow).toHaveBeenCalledWith(99);
+    expect(input.setMode).toHaveBeenLastCalledWith("pass");
+    expect(done).toBe(false);
+    await c.onInput("home"); // Guide: InputPlumber switched the device to ALL and sent it to us
+    await vi.advanceTimersByTimeAsync(0);
+    await p;
+    expect(done).toBe(true);
+    expect(gamescope.clearFocusWindow).toHaveBeenCalled();
+    expect(gamescope.focusLauncher).toHaveBeenCalled();
+    expect(input.setMode).toHaveBeenLastCalledWith("all");
+    expect(steam.startHidden).not.toHaveBeenCalled();
+    expect(c.state).toEqual({ kind: "home" });
+  });
+
+  it("the 10 minute sign-in timeout also puts the controller back on the launcher (mode all)", async () => {
+    const input = { setMode: vi.fn(async (_m: string) => {}) };
+    const { c } = mk({ windowAfter: 0, input });
+    const p = c.connectSteam();
+    await vi.advanceTimersByTimeAsync(11 * 60_000);
+    await p;
+    expect(input.setMode.mock.calls.map((x) => x[0])).toEqual(["pass", "all"]);
   });
 
   it("ignores concurrent calls", async () => {

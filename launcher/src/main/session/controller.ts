@@ -31,7 +31,9 @@ export class SessionController {
   private ticking = false;
   /** A launch that timed out: if its window appears within the watch, the session adopts it. */
   private late: { appId: string; gameId: string; until: number } | null = null;
-  private absentPolls = 0; // successful polls in a row where the running game's window was missing
+  private absentPolls = 0;
+  /** Set while Steam's sign-in window is up: cancels it. */
+  private cancelSignIn: (() => void) | null = null; // successful polls in a row where the running game's window was missing
   private modal = false; // a renderer modal (Quick Menu) is open over the overlay panel
   private token = 0; // bumped on every launch/reset; stale async steps bail out
   /** Every transition's side effects (InputPlumber mode, gamescope properties) run one transition at a time. */
@@ -87,6 +89,10 @@ export class SessionController {
   async onInput(a: InputAction): Promise<void> {
     const s = this.state;
     const guide = a === "home" || a === "quick";
+    if (this.cancelSignIn && guide) {
+      this.cancelSignIn();
+      return;
+    }
     if (s.kind === "inGame" && guide) {
       const tok = this.token;
       this.set(a === "quick" ? { kind: "overlay", gameId: s.gameId, quick: true } : { kind: "overlay", gameId: s.gameId });
@@ -198,12 +204,23 @@ export class SessionController {
     ]);
   }
 
-  /** Shows Steam's sign-in above the launcher, then always restores the launcher. Home only. */
+  /**
+   * Shows Steam's sign-in above the launcher, then always restores the launcher. Home only.
+   * While Steam's window is up the controller drives it (pass mode, Guide as the activation);
+   * Guide cancels the sign-in, as does the 10 minute limit.
+   */
   async connectSteam(): Promise<void> {
     if (this.connecting || this.state.kind !== "home") return;
     this.connecting = true;
     const { gamescope, steam } = this.d;
     let signedIn = false;
+    let cancelled = false;
+    let wake: (() => void) | null = null;
+    const wait = (ms: number) => new Promise<void>((r) => {
+      const h = setTimeout(() => { wake = null; r(); }, ms);
+      wake = () => { clearTimeout(h); wake = null; r(); };
+    });
+    let shown = false;
     try {
       steam.connect();
       let found = false;
@@ -215,17 +232,24 @@ export class SessionController {
         } else await sleep(1000);
       }
       if (found) {
-        for (let t = 0; t < 600_000 && !signedIn; t += 2000) {
+        shown = true;
+        this.cancelSignIn = () => { cancelled = true; wake?.(); };
+        await this.effects(this.token, [() => this.d.input?.setMode("pass")]);
+        for (let t = 0; t < 600_000 && !signedIn && !cancelled; t += 2000) {
           signedIn = (await steam.state()).signedIn;
-          if (!signedIn) await sleep(2000);
+          if (!signedIn && !cancelled) await wait(2000);
         }
       }
     } finally {
+      this.cancelSignIn = null;
       this.connecting = false;
       try { await gamescope.clearFocusWindow(); } catch (e) { console.error("clearFocusWindow failed", e); }
       // Do not steal focus from a game started while sign-in was open.
       if (this.state.kind === "home") {
         try { await gamescope.focusLauncher(); } catch (e) { console.error("focusLauncher failed", e); }
+        if (shown) {
+          try { await this.effects(this.token, [() => this.d.input?.setMode("all")]); } catch (e) { console.error("setMode failed", e); }
+        }
       }
     }
     if (signedIn) await steam.startHidden();
