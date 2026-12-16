@@ -36,7 +36,7 @@ if in_image; then
 fi
 
 # --- Task 2: gaming packages --------------------------------------------------
-PKGS=(gamescope inputplumber python3-pygame kdialog)
+PKGS=(gamescope inputplumber kdialog)
 if in_image; then
   for p in "${PKGS[@]}"; do check "package $p installed" rpm -q "$p"; done
   # shellcheck disable=SC2016  # expanded by the inner bash, on purpose
@@ -66,10 +66,21 @@ else
   check "build.sh enables autologin-init" grep -q 'systemctl enable atrium-autologin-init.service' "$REPO/build_files/build.sh"
 fi
 
-# --- Task 5: placeholder launcher -----------------------------------------------
+# --- Task 5: launcher ------------------------------------------------------------
 check "atrium-launcher executable" test -x "$(r /usr/bin/atrium-launcher)"
-check "no python bytecode shipped" bash -c "! find '$(r /usr/lib/atrium)' -name '*.pyc' | grep -q ."
-check "placeholder app present" test -f "$(r /usr/lib/atrium/placeholder/app.py)"
+check "atrium-launcher execs the Electron app" grep -q 'exec /usr/lib/atrium/launcher/atrium-launcher --ozone-platform=x11 --enable-features=UseOzonePlatform "\$@"' "$(r /usr/bin/atrium-launcher)"
+check "no placeholder launcher shipped" test ! -e "$(r /usr/lib/atrium/placeholder)"
+if in_image; then
+  check "launcher binary executable" test -x /usr/lib/atrium/launcher/atrium-launcher
+  # shellcheck disable=SC2016  # expanded by the inner bash, on purpose
+  check "chrome-sandbox is setuid root" bash -c '[[ $(stat -c "%a %U" /usr/lib/atrium/launcher/chrome-sandbox) == "4755 root" ]]'
+else
+  check "launcher project present" test -f "$REPO/launcher/package.json"
+  check "tests dir has no placeholder tests" test ! -e "$REPO/tests/placeholder"
+  check "Containerfile builds launcher in a node stage" grep -q 'AS launcher' "$REPO/Containerfile"
+  check "Containerfile copies linux-unpacked" grep -q 'linux-unpacked' "$REPO/Containerfile"
+  check "build.sh sets chrome-sandbox setuid" grep -q 'chmod 4755 /usr/lib/atrium/launcher/chrome-sandbox' "$REPO/build_files/build.sh"
+fi
 
 # --- Task 6: return to gaming --------------------------------------------------
 RTG=/usr/share/applications/atrium-return-to-gaming.desktop

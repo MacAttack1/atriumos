@@ -19,9 +19,14 @@ if [[ $inputplumber_installed != 1 ]]; then
   echo "InputPlumber is not available for this Fedora release from any known source" >&2
   exit 1
 fi
-dnf5 install -y gamescope python3-pygame kdialog
+dnf5 install -y gamescope kdialog
 
 systemctl enable inputplumber.service
+
+# --- Launcher ---------------------------------------------------------------------
+# Electron's sandbox helper must be setuid root (the Containerfile copies the app in first).
+chown root:root /usr/lib/atrium/launcher/chrome-sandbox
+chmod 4755 /usr/lib/atrium/launcher/chrome-sandbox
 
 # --- Gaming session -----------------------------------------------------------
 systemctl enable atrium-autologin-init.service

@@ -22,7 +22,10 @@ jobs:
         # and break `apt-get update`; this job needs nothing from it.
         run: |
           grep -rl packages.microsoft.com /etc/apt/sources.list.d/ | xargs -r sudo rm -f
-          sudo apt-get update && sudo apt-get install -y bats shellcheck desktop-file-utils python3-pytest python3-pygame
+          sudo apt-get update && sudo apt-get install -y bats shellcheck desktop-file-utils
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Local checks
         run: tests/run-local.sh
 

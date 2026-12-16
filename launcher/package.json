@@ -1,0 +1,28 @@
+{
+  "name": "atrium-launcher",
+  "version": "0.1.0",
+  "description": "AtriumOS game launcher",
+  "license": "GPL-3.0-only",
+  "private": true,
+  "main": "out/main/main.js",
+  "scripts": {
+    "dev": "vite",
+    "test": "vitest run",
+    "build:renderer": "vite build",
+    "build:main": "tsc -p tsconfig.node.json",
+    "build": "npm run build:renderer && npm run build:main && electron-builder --linux dir"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}

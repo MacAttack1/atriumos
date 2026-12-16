@@ -1,0 +1,20 @@
+:root {
+  --accent: #5e9cff;
+  --bg: #0e1014;
+  color-scheme: dark;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: #e8ecf2;
+  font-family: system-ui, sans-serif;
+}
+
+#root {
+  display: grid;
+  place-items: center;
+  height: 100%;
+}
