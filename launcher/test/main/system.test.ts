@@ -22,7 +22,7 @@ const GOOD = {
   "brightnessctl": { code: 0, stdout: "amdgpu_bl0,backlight,1203,47%,2560\n" },
   "wpctl get-volume": { code: 0, stdout: "Volume: 0.45\n" },
   "bluetoothctl show": { code: 0, stdout: "Controller AA:BB\n\tPowered: yes\n" },
-  "powerprofilesctl get": { code: 0, stdout: "balanced\n" },
+  "busctl get-property": { code: 0, stdout: 's "balanced"\n' },
 };
 
 let root: string;
@@ -47,6 +47,31 @@ describe("SystemControls.status", () => {
     expect(calls.every((c) => c.timeoutMs === 3000)).toBe(true);
     expect(calls.find((c) => c.cmd === "nmcli")!.args).toEqual(["-t", "-f", "ACTIVE,SSID", "dev", "wifi"]);
     expect(calls.find((c) => c.cmd === "brightnessctl")!.args).toEqual(["-m"]);
+  });
+
+  it("reads profile via busctl", async () => {
+    const { run, calls } = fake({ ...GOOD, "busctl get-property": { code: 0, stdout: 's "power-saver"\n' } });
+    expect((await new SystemControls(run, root).status()).powerProfile).toBe("power-saver");
+    expect(calls.find((c) => c.cmd === "busctl")!.args).toEqual(["get-property", "org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles", "org.freedesktop.UPower.PowerProfiles", "ActiveProfile"]);
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["empty", ""],
+    ["non-numeric", "n/a\n"],
+  ])("battery capacity %s gives null percent, charging kept", async (_n, cap) => {
+    supply("BAT0", { type: "Battery\n", status: "Charging\n", ...(cap === undefined ? {} : { capacity: cap }) });
+    const { run } = fake(GOOD);
+    const s = await new SystemControls(run, root).status();
+    expect(s.batteryPercent).toBeNull();
+    expect(s.charging).toBe(true);
+  });
+
+  it("unreadable capacity (a directory) gives null percent", async () => {
+    supply("BAT0", { type: "Battery\n", status: "Discharging\n" });
+    mkdirSync(join(root, "class/power_supply/BAT0/capacity"));
+    const { run } = fake(GOOD);
+    expect((await new SystemControls(run, root).status()).batteryPercent).toBeNull();
   });
 
   it("detects muted volume and non-charging battery", async () => {
@@ -96,7 +121,7 @@ describe("SystemControls.status", () => {
   });
 
   it("garbage output gives null", async () => {
-    const { run } = fake({ ...GOOD, brightnessctl: { code: 0, stdout: "junk" }, "wpctl get-volume": { code: 0, stdout: "nope" }, "powerprofilesctl get": { code: 0, stdout: "turbo\n" }, "bluetoothctl show": { code: 0, stdout: "No default controller available\n" } });
+    const { run } = fake({ ...GOOD, brightnessctl: { code: 0, stdout: "junk" }, "wpctl get-volume": { code: 0, stdout: "nope" }, "busctl get-property": { code: 0, stdout: 's "turbo"\n' }, "bluetoothctl show": { code: 0, stdout: "No default controller available\n" } });
     const s = await new SystemControls(run, root).status();
     expect(s.brightness).toBeNull();
     expect(s.volume).toBeNull();
@@ -128,7 +153,7 @@ describe("SystemControls setters", () => {
     expect(await sent((c) => c.setWifi(false))).toEqual([["nmcli", "radio", "wifi", "off"]]);
     expect(await sent((c) => c.setBluetooth(true))).toEqual([["bluetoothctl", "power", "on"]]);
     expect(await sent((c) => c.setBluetooth(false))).toEqual([["bluetoothctl", "power", "off"]]);
-    expect(await sent((c) => c.setPowerProfile("performance"))).toEqual([["powerprofilesctl", "set", "performance"]]);
+    expect(await sent((c) => c.setPowerProfile("performance"))).toEqual([["busctl", "set-property", "org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles", "org.freedesktop.UPower.PowerProfiles", "ActiveProfile", "s", "performance"]]);
   });
   it("power actions", async () => {
     expect(await sent((c) => c.power("sleep"))).toEqual([["systemctl", "suspend"]]);

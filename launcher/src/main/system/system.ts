@@ -5,6 +5,7 @@ import type { SystemStatus } from "../../shared/types";
 
 const TIMEOUT = { timeoutMs: 3000 };
 type Profile = NonNullable<SystemStatus["powerProfile"]>;
+const PPD = ["org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles", "org.freedesktop.UPower.PowerProfiles"] as const;
 const PROFILES: Profile[] = ["power-saver", "balanced", "performance"];
 
 /** Split a terse nmcli line on the first unescaped colon; unescape `\:` and `\\`. */
@@ -38,7 +39,8 @@ export class SystemControls {
         const dir = join(base, name);
         const type = (await readFile(join(dir, "type"), "utf8").catch(() => "")).trim();
         if (type !== "Battery") continue;
-        const cap = Number((await readFile(join(dir, "capacity"), "utf8").catch(() => "")).trim());
+        const raw = (await readFile(join(dir, "capacity"), "utf8").catch(() => "")).trim();
+        const cap = /^\d+$/.test(raw) ? Number(raw) : NaN;
         const status = (await readFile(join(dir, "status"), "utf8").catch(() => "")).trim();
         const ok = Number.isFinite(cap) && cap >= 0 && cap <= 100;
         return { percent: ok ? cap : null, charging: status === "Charging" };
@@ -76,8 +78,9 @@ export class SystemControls {
   }
 
   private async profile(): Promise<Profile | null> {
-    const o = ((await this.out("powerprofilesctl", ["get"])) ?? "").trim();
-    return (PROFILES as string[]).includes(o) ? (o as Profile) : null;
+    const o = await this.out("busctl", ["get-property", ...PPD, "ActiveProfile"]);
+    const m = /^s\s+"([^"]*)"/.exec((o ?? "").trim());
+    return m && (PROFILES as string[]).includes(m[1]) ? (m[1] as Profile) : null;
   }
 
   async status(): Promise<SystemStatus> {
@@ -106,7 +109,7 @@ export class SystemControls {
   setMuted(m: boolean) { return this.fire("wpctl", ["set-mute", "@DEFAULT_AUDIO_SINK@", m ? "1" : "0"]); }
   setWifi(on: boolean) { return this.fire("nmcli", ["radio", "wifi", on ? "on" : "off"]); }
   setBluetooth(on: boolean) { return this.fire("bluetoothctl", ["power", on ? "on" : "off"]); }
-  setPowerProfile(p: Profile) { return this.fire("powerprofilesctl", ["set", p]); }
+  setPowerProfile(p: Profile) { return this.fire("busctl", ["set-property", ...PPD, "ActiveProfile", "s", p]); }
   power(action: "sleep" | "restart" | "shutdown" | "desktop") {
     if (action === "desktop") return this.fire("atrium-session-select", ["desktop"]);
     const verb = { sleep: "suspend", restart: "reboot", shutdown: "poweroff" }[action];

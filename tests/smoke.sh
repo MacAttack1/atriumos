@@ -48,7 +48,8 @@ fi
 
 # --- Task 7 (launcher plan): system controls ---------------------------------
 if in_image; then
-  for p in wireplumber NetworkManager power-profiles-daemon bluez; do check "base provides $p" rpm -q "$p"; done
+  for p in wireplumber NetworkManager bluez; do check "base provides $p" rpm -q "$p"; done
+  check "base provides a power-profiles service (ppd or tuned-ppd)" rpm -q --whatprovides ppd-service
 fi
 
 # --- Task 3: session switching --------------------------------------------------
