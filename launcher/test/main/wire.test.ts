@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { EventEmitter } from "node:events";
 import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -192,5 +193,62 @@ describe("wireServices: Steam installed after the launcher started (fresh device
     await p;
     expect(done).toBe(true);
     expect(m.spawn).toHaveBeenCalledWith("steam", ["-silent"]);
+  });
+});
+
+describe("wireServices: a hung or broken D-Bus never blocks the launcher (I5)", () => {
+  afterEach(() => vi.useRealTimers());
+  const never = <T,>() => new Promise<T>(() => {});
+  // Only setTimeout is faked: start() also does real I/O (Steam state from /proc), given real pauses here.
+  const fakeTimeouts = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const pause = () => new Promise<void>((r) => { const h = setInterval(() => { clearInterval(h); r(); }, 30); });
+  const runFor = async (ms: number) => { for (let t = 0; t < ms; t += 500) { await pause(); await vi.advanceTimersByTimeAsync(500); } };
+
+  it("IPC handlers exist as soon as wireServices returns, before any D-Bus answer", () => {
+    const m = mk({ createBus: () => never() });
+    void wireServices(m.win, m.deps);
+    expect(m.handlers.has("library")).toBe(true);
+    expect(m.handlers.has("getSession")).toBe(true);
+  });
+
+  it("start installs the session tick before input setup, and a bus that never connects times out after 5 s", async () => {
+    fakeTimeouts();
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const m = mk({ createBus: () => never() });
+    const w = await wireServices(m.win, m.deps);
+    let started = false;
+    const p = w.start().then(() => { started = true; });
+    await pause();
+    expect(m.deps.setInterval).toHaveBeenCalledWith(expect.any(Function), 1000);
+    expect(started).toBe(false);
+    await runFor(6000);
+    await p;
+    expect(started).toBe(true);
+    err.mockRestore();
+  });
+
+  it("InputPlumber that never answers its introspection times out after 5 s", async () => {
+    fakeTimeouts();
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const bus = { getProxyObject: () => never() };
+    const m = mk({ createBus: async () => bus as never });
+    const w = await wireServices(m.win, m.deps);
+    let started = false;
+    const p = w.start().then(() => { started = true; });
+    await runFor(6000);
+    await p;
+    expect(started).toBe(true);
+    err.mockRestore();
+  });
+
+  it("a bus 'error' (dbus-broker restarted) is logged instead of crashing the main process", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const bus = Object.assign(new EventEmitter(), { getProxyObject: async () => { throw new Error("no InputPlumber"); } });
+    const m = mk({ createBus: async () => bus as never });
+    const w = await wireServices(m.win, m.deps);
+    await w.start();
+    expect(() => bus.emit("error", new Error("connection closed"))).not.toThrow();
+    expect(err).toHaveBeenCalledWith("atrium: D-Bus error", expect.any(Error));
+    err.mockRestore();
   });
 });

@@ -14,9 +14,14 @@ async function fetchJson(url: string): Promise<unknown> {
   return res.json();
 }
 
-async function createWindow(): Promise<void> {
+// A stray error must never become Electron's modal "JavaScript error" dialog, which a controller can't dismiss.
+process.on("uncaughtException", (e) => console.error("atrium: uncaught exception", e));
+process.on("unhandledRejection", (e) => console.error("atrium: unhandled rejection", e));
+
+function createWindow(): void {
   const win = new BrowserWindow(windowOptions(path.join(__dirname, "preload.js")));
-  const wired = await wireServices(win, {
+  // Registers the IPC handlers without waiting on D-Bus; InputPlumber is connected in start().
+  const wired = wireServices(win, {
     ipcMain,
     run,
     display: process.env.DISPLAY,
@@ -28,7 +33,7 @@ async function createWindow(): Promise<void> {
   });
   win.once("ready-to-show", () => { void wired.start(); });
   win.on("closed", () => wired.stop());
-  void win.loadFile(path.join(__dirname, "../renderer/index.html"));
+  win.loadFile(path.join(__dirname, "../renderer/index.html")).catch((e) => console.error("atrium: loadFile failed", e));
 }
 
 app.whenReady().then(createWindow);

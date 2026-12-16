@@ -236,4 +236,22 @@ describe("InputPlumber", () => {
       expect(w.got).toEqual([]);
     });
   });
+
+  it("a D-Bus call that never answers times out after 5 s instead of blocking every later mode change", async () => {
+    const f = fakeBus({ devices: 2 });
+    const ip = new InputPlumber(f.bus);
+    await ip.connect();
+    await ip.onAction(() => {});
+    f.props.Set.mockImplementationOnce(() => new Promise(() => {}));
+    let done = false;
+    const p = ip.setMode("all").then(() => { done = true; });
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await p;
+    expect(f.setOn).toEqual([1]);
+    let next = false;
+    await ip.setMode("pass").then(() => { next = true; });
+    expect(next).toBe(true);
+  });
 });

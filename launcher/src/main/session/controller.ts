@@ -44,6 +44,11 @@ export class SessionController {
     this.launchTimeoutMs = d.launchTimeoutMs ?? 90000;
   }
 
+  /** InputPlumber connects after the window is up (wire start); until then input is null. */
+  attachInput(input: InputPlumber): void {
+    this.d.input = input;
+  }
+
   private set(s: SessionState): void {
     if (s.kind !== "overlay") this.modal = false;
     this.state = s;

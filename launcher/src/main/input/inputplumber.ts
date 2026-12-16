@@ -1,4 +1,5 @@
 import type { InputAction } from "../../shared/types";
+import { withTimeout } from "../timeout";
 
 const SERVICE = "org.shadowblip.InputPlumber";
 const ROOT = "/org/shadowblip/InputPlumber";
@@ -24,6 +25,8 @@ export function mapEvent(event: string, value: number): InputAction | null {
 /** The subset of dbus-next's MessageBus that InputPlumber uses. */
 export interface BusLike {
   getProxyObject(service: string, path: string): Promise<ProxyLike>;
+  /** dbus-next re-emits connection errors; with no listener they would crash the main process. */
+  on?(event: "error", cb: (e: unknown) => void): unknown;
 }
 export interface ProxyLike {
   nodes: string[];
@@ -51,6 +54,8 @@ async function u32Variant(n: number): Promise<unknown> {
 const DBUS_SERVICE = "org.freedesktop.DBus";
 const DBUS_PATH = "/org/freedesktop/DBus";
 const RESCAN_MS = 5000;
+/** Every D-Bus call to InputPlumber gives up after this long: a hung service must not block input forever. */
+export const DBUS_TIMEOUT_MS = 5000;
 
 interface OwnerIface {
   on(signal: "NameOwnerChanged", cb: (name: string, oldOwner: string, newOwner: string) => void): void;
@@ -84,6 +89,14 @@ export class InputPlumber {
     this.rescanMs = opts.rescanMs ?? RESCAN_MS;
   }
 
+  private call<T>(p: Promise<T>, what: string): Promise<T> {
+    return withTimeout(p, DBUS_TIMEOUT_MS, `InputPlumber ${what}`);
+  }
+
+  private proxy(service: string, path: string): Promise<ProxyLike> {
+    return this.call(this.bus.getProxyObject(service, path), `introspect ${path}`);
+  }
+
   /** Runs D-Bus steps one at a time, so a mode change never interleaves with a rescan. */
   private serial(fn: () => Promise<void>): Promise<void> {
     const p = this.queue.then(fn, fn);
@@ -93,7 +106,7 @@ export class InputPlumber {
 
   async connect(): Promise<boolean> {
     try {
-      await this.bus.getProxyObject(SERVICE, ROOT);
+      await this.proxy(SERVICE, ROOT);
       this.connected = true;
     } catch {
       this.connected = false;
@@ -104,7 +117,7 @@ export class InputPlumber {
   /** CompositeDevice paths, or null when InputPlumber could not be asked. */
   private async listDevices(): Promise<string[] | null> {
     try {
-      const root = await this.bus.getProxyObject(SERVICE, ROOT);
+      const root = await this.proxy(SERVICE, ROOT);
       return root.nodes.filter((p) => /\/CompositeDevice\d+$/.test(p));
     } catch {
       return null;
@@ -125,13 +138,13 @@ export class InputPlumber {
 
   private async applyMode(path: string, mode: "all" | "pass"): Promise<void> {
     try {
-      const obj = await this.bus.getProxyObject(SERVICE, path);
+      const obj = await this.proxy(SERVICE, path);
       if (mode === "pass") {
         const dev = obj.getInterface(COMPOSITE_IFACE) as CompositeIface;
-        await dev.SetInterceptActivation([GUIDE], GUIDE);
+        await this.call(dev.SetInterceptActivation([GUIDE], GUIDE), "SetInterceptActivation");
       }
       const props = obj.getInterface(PROPS_IFACE) as PropsIface;
-      await props.Set(COMPOSITE_IFACE, "InterceptMode", await u32Variant(mode === "pass" ? 1 : 2));
+      await this.call(props.Set(COMPOSITE_IFACE, "InterceptMode", await u32Variant(mode === "pass" ? 1 : 2)), "Set InterceptMode");
     } catch (e) {
       // One broken device must not stop the others.
       console.error(`atrium: InputPlumber setMode ${mode} on ${path} failed`, e);
@@ -142,12 +155,12 @@ export class InputPlumber {
   private async subscribe(path: string, handle: (event: string, value: number) => void): Promise<Array<() => void> | null> {
     const detach: Array<() => void> = [];
     try {
-      const obj = await this.bus.getProxyObject(SERVICE, path);
+      const obj = await this.proxy(SERVICE, path);
       const props = obj.getInterface(PROPS_IFACE) as PropsIface;
-      const targets = (await props.Get(COMPOSITE_IFACE, "DBusDevices")).value as string[];
+      const targets = (await this.call(props.Get(COMPOSITE_IFACE, "DBusDevices"), "Get DBusDevices")).value as string[];
       for (const t of targets) {
         try {
-          const tobj = await this.bus.getProxyObject(SERVICE, t);
+          const tobj = await this.proxy(SERVICE, t);
           const iface = tobj.getInterface(DBUS_DEVICE_IFACE) as EventIface;
           iface.on("InputEvent", handle);
           detach.push(() => (iface.off ?? iface.removeListener)?.call(iface, "InputEvent", handle));
@@ -215,7 +228,7 @@ export class InputPlumber {
     // InputPlumber (re)started: its devices are new objects in mode None. Start over.
     let ownerOff: (() => void) | null = null;
     try {
-      const dbus = await this.bus.getProxyObject(DBUS_SERVICE, DBUS_PATH);
+      const dbus = await this.proxy(DBUS_SERVICE, DBUS_PATH);
       const iface = dbus.getInterface(DBUS_SERVICE) as OwnerIface;
       const onOwner = (name: string, _old: string, newOwner: string) => {
         if (name !== SERVICE || !active) return;

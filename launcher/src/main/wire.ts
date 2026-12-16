@@ -7,9 +7,12 @@ import { SteamClient, type SpawnDetached } from "./steam/client";
 import { findSteamRoot, readInstalledGames } from "./steam/library";
 import { SystemControls } from "./system/system";
 import { Updates } from "./updates/updates";
+import { withTimeout } from "./timeout";
 import { IPC, type Game, type InputAction, type ReleaseInfo, type SessionState } from "../shared/types";
 
 const RELEASE_FILE = "/usr/share/atriumos/release";
+/** Connecting to the system bus and to InputPlumber gives up after this long (hung or still activating). */
+const DBUS_CONNECT_TIMEOUT_MS = 5000;
 
 export interface IpcMainLike {
   handle(channel: string, listener: (event: unknown, ...args: any[]) => unknown): void;
@@ -37,13 +40,16 @@ export interface WireDeps {
 
 export interface Wired {
   controller: SessionController;
-  /** Call once the window is ready: gamescope init, input intercept, Steam, polling. */
+  /** Call once the window is ready: gamescope init, polling, Steam, then InputPlumber (bounded by timeouts). */
   start(): Promise<void>;
   stop(): void;
 }
 
-/** Builds every main-process service and registers all IPC handlers. */
-export async function wireServices(win: WindowLike, deps: WireDeps): Promise<Wired> {
+/**
+ * Builds every main-process service and registers all IPC handlers, without waiting on anything:
+ * the renderer can call in at once. D-Bus (InputPlumber) is connected later, in start().
+ */
+export function wireServices(win: WindowLike, deps: WireDeps): Wired {
   const gamescope = new Gamescope(deps.run, deps.display);
   // Resolved on every use: on a fresh device Steam's folder appears only during the first sign-in.
   const steamRoot = () => findSteamRoot(deps.homedir, deps.exists);
@@ -53,13 +59,8 @@ export async function wireServices(win: WindowLike, deps: WireDeps): Promise<Wir
   const readGames = deps.readGames ?? ((r: string) => readInstalledGames(r));
 
   // No InputPlumber (desktop, VM): input stays null and the renderer's Gamepad/keyboard fallback is used.
+  // It is connected in start(), so a hung D-Bus never delays the window or the IPC handlers.
   let input: InputPlumber | null = null;
-  try {
-    const ip = new InputPlumber(await deps.createBus());
-    if (await ip.connect()) input = ip;
-  } catch {
-    input = null;
-  }
 
   const windowId = win.getNativeWindowHandle().readUInt32LE(0);
   const controller = new SessionController({
@@ -126,6 +127,18 @@ export async function wireServices(win: WindowLike, deps: WireDeps): Promise<Wir
         try { await fn(); } catch (e) { console.error(`atrium: start step "${name}" failed`, e); }
       };
       await step("gamescope.init", () => gamescope.init(windowId));
+      // Game exits must be detected whatever happens to the input steps below.
+      timer = setIv(() => { void controller.tick().catch((e) => console.error("atrium: tick failed", e)); }, controller.pollMs);
+      await step("steam.startHidden", () => steam.startHidden());
+      await step("input.connect", async () => {
+        const bus = await withTimeout(deps.createBus(), DBUS_CONNECT_TIMEOUT_MS, "D-Bus system bus");
+        bus.on?.("error", (e: unknown) => console.error("atrium: D-Bus error", e));
+        const ip = new InputPlumber(bus);
+        if (await withTimeout(ip.connect(), DBUS_CONNECT_TIMEOUT_MS, "InputPlumber connect")) {
+          input = ip;
+          controller.attachInput(ip);
+        }
+      });
       await step("input.setMode", () => input?.setMode("all"));
       await step("input.onAction", async () => {
         if (!input) return;
@@ -137,8 +150,6 @@ export async function wireServices(win: WindowLike, deps: WireDeps): Promise<Wir
           if (kind !== "inGame" && kind !== "launching") win.webContents.send(IPC.input, a);
         });
       });
-      await step("steam.startHidden", () => steam.startHidden());
-      timer = setIv(() => { void controller.tick().catch((e) => console.error("atrium: tick failed", e)); }, controller.pollMs);
     },
     stop() {
       if (timer !== null) clearIv(timer);
