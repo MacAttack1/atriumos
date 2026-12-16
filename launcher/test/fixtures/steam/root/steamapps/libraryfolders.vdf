@@ -1,0 +1,17 @@
+"libraryfolders"
+{
+	"0"
+	{
+		"path"		"@ROOT@"
+		"label"		""
+	}
+	"1"
+	{
+		"path"		"@SD@"
+		"label"		"SD"
+	}
+	"2"
+	{
+		"path"		"/nonexistent/missing-sd"
+	}
+}
