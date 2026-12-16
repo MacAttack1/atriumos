@@ -74,7 +74,11 @@ if in_image; then
   check "launcher binary executable" test -x /usr/lib/atrium/launcher/atrium-launcher
   # shellcheck disable=SC2016  # expanded by the inner bash, on purpose
   check "chrome-sandbox is setuid root" bash -c '[[ $(stat -c "%a %U" /usr/lib/atrium/launcher/chrome-sandbox) == "4755 root" ]]'
+  missing=$(ldd /usr/lib/atrium/launcher/atrium-launcher 2>&1 | grep 'not found' || true)
+  check "launcher libraries all resolve" test -z "$missing"
+  [[ -z "$missing" ]] || echo "$missing"
 else
+  check "build.sh installs Electron runtime libs" grep -qE 'dnf5 install .*\bnss\b.*\bgtk3\b|dnf5 install .*\bgtk3\b.*\bnss\b' "$REPO/build_files/build.sh"
   check "launcher project present" test -f "$REPO/launcher/package.json"
   check "tests dir has no placeholder tests" test ! -e "$REPO/tests/placeholder"
   check "Containerfile builds launcher in a node stage" grep -q 'AS launcher' "$REPO/Containerfile"

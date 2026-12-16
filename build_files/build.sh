@@ -24,6 +24,9 @@ dnf5 install -y gamescope kdialog
 systemctl enable inputplumber.service
 
 # --- Launcher ---------------------------------------------------------------------
+# Chromium/Electron runtime libraries; ones the base already has are no-ops.
+dnf5 install -y gtk3 nss nspr atk at-spi2-atk at-spi2-core cups-libs alsa-lib \
+  libXScrnSaver libXtst libdrm mesa-libgbm libxkbcommon libxshmfence
 # Electron's sandbox helper must be setuid root (the Containerfile copies the app in first).
 chown root:root /usr/lib/atrium/launcher/chrome-sandbox
 chmod 4755 /usr/lib/atrium/launcher/chrome-sandbox
