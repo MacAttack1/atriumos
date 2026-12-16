@@ -7,7 +7,8 @@
   "main": "out/main/main.js",
   "scripts": {
     "dev": "vite",
-    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run typecheck && vitest run",
     "build:renderer": "vite build",
     "build:main": "tsc -p tsconfig.node.json",
     "build": "npm run build:renderer && npm run build:main && electron-builder --linux dir"

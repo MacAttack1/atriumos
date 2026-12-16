@@ -6,6 +6,6 @@ describe("shared types", () => {
   it("has unique channel names equal to their keys", () => {
     for (const [k, v] of Object.entries(IPC)) expect(v).toBe(k);
     expect(new Set(Object.values(IPC)).size).toBe(Object.keys(IPC).length);
-    expect(Object.keys(IPC)).toHaveLength(16);
+    expect(Object.keys(IPC)).toHaveLength(17);
   });
 });

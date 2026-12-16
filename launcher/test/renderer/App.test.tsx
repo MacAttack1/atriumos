@@ -1,0 +1,241 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, cleanup, act, fireEvent, waitFor } from "@testing-library/react";
+import { App } from "../../src/renderer/App";
+import type { AtriumApi, Game, InputAction, SessionState, SteamState, SystemStatus } from "../../src/shared/types";
+
+const game = (appId: string, title: string, lastPlayed?: number): Game => ({
+  id: "steam:" + appId, store: "steam", appId, title, installed: true, sizeBytes: 12_400_000_000, lastPlayed,
+  art: { portrait: `file:///art/${appId}p.jpg`, hero: `file:///art/${appId}h.jpg` },
+});
+const GAMES = [game("400", "Portal", 1000), game("620", "Portal 2", 3000), game("730", "Counter-Strike 2", 2000)];
+
+const STATUS: SystemStatus = { batteryPercent: 76, charging: true, wifiConnected: true, wifiSsid: "home",
+  brightness: 50, volume: 40, muted: false, bluetoothOn: true, powerProfile: "balanced" };
+
+let inputCb: ((a: InputAction) => void) | null;
+let sessionCb: ((s: SessionState) => void) | null;
+let api: { [K in keyof AtriumApi]: ReturnType<typeof vi.fn> };
+
+function fake(games: Game[] = GAMES, steam: SteamState = { installed: true, signedIn: true, running: true }) {
+  inputCb = null; sessionCb = null;
+  api = {
+    library: vi.fn(async () => games), launch: vi.fn(async () => {}), closeGame: vi.fn(async () => {}),
+    resume: vi.fn(async () => {}), steamState: vi.fn(async () => steam), connectSteam: vi.fn(async () => {}),
+    system: vi.fn(async () => ({ ...STATUS })), setBrightness: vi.fn(async () => {}), setVolume: vi.fn(async () => {}),
+    setMuted: vi.fn(async () => {}), setWifi: vi.fn(async () => {}), setBluetooth: vi.fn(async () => {}),
+    setPowerProfile: vi.fn(async () => {}), power: vi.fn(async () => {}),
+    release: vi.fn(async () => ({ name: "AtriumOS", version: "0.1.0" })),
+    onInput: vi.fn((cb) => { inputCb = cb; return () => { inputCb = null; }; }),
+    onSession: vi.fn((cb) => { sessionCb = cb; return () => { sessionCb = null; }; }),
+  };
+  (window as unknown as { atrium: unknown }).atrium = api;
+}
+// One act() per action, like real input: each press arrives in its own task and React renders between them.
+const press = (...as: InputAction[]) => { for (const a of as) act(() => { inputCb!(a); }); };
+const session = (s: SessionState) => act(() => { sessionCb!(s); });
+const focused = () => document.querySelector("[data-focused='true']");
+
+beforeEach(() => { localStorage.clear(); fake(); });
+afterEach(() => cleanup());
+
+describe("App", () => {
+  it("shows the AtriumOS wordmark and the three tabs in order", async () => {
+    render(<App />);
+    expect(screen.getByText("AtriumOS")).toBeTruthy();
+    const tabs = screen.getAllByRole("tab").map((t) => t.textContent);
+    expect(tabs).toEqual(["Home", "Library", "Settings"]);
+    await screen.findByRole("heading", { name: "Portal 2" });
+  });
+
+  it("renders the Home hero for the most recent game with Play focused", async () => {
+    render(<App />);
+    const hero = await screen.findByRole("heading", { name: "Portal 2" });
+    expect(hero.closest("[data-testid='hero']")).toBeTruthy();
+    expect(focused()?.textContent).toBe("Play");
+    expect(screen.getByText("Continue")).toBeTruthy();
+    expect(screen.getByText("Installed")).toBeTruthy();
+  });
+
+  it("Play on the Home hero launches the most recent game", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    press("accept");
+    expect(api.launch).toHaveBeenCalledWith("steam:620");
+  });
+
+  it("tabNext shows Library with 3 cards; tabPrev and home go back", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    press("tabNext");
+    expect(screen.getByRole("tab", { name: "Library" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getAllByTestId("game-card")).toHaveLength(3);
+    expect(screen.getAllByText("Steam").length).toBeGreaterThanOrEqual(3);
+    press("tabNext");
+    expect(screen.getByRole("tab", { name: "Settings" }).getAttribute("aria-selected")).toBe("true");
+    press("tabNext");
+    expect(screen.getByRole("tab", { name: "Settings" }).getAttribute("aria-selected")).toBe("true");
+    press("tabPrev");
+    expect(screen.getByRole("tab", { name: "Library" }).getAttribute("aria-selected")).toBe("true");
+    press("home");
+    expect(screen.getByRole("tab", { name: "Home" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("accept on a card shows the Game page; Play calls launch(\"steam:620\")", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    press("tabNext", "right", "right");
+    expect(focused()?.textContent).toContain("Portal 2");
+    press("accept");
+    const page = screen.getByTestId("game-page");
+    expect(page.textContent).toContain("Portal 2");
+    expect(page.textContent).toContain("12.4 GB");
+    expect(focused()?.textContent).toBe("Play");
+    press("accept");
+    expect(api.launch).toHaveBeenCalledWith("steam:620");
+    press("back");
+    expect(screen.queryByTestId("game-page")).toBeNull();
+    expect(screen.getAllByTestId("game-card")).toHaveLength(3);
+  });
+
+  it("search: action opens the on-screen keyboard and typing filters the grid", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    press("tabNext", "action");
+    expect(screen.getByTestId("osk")).toBeTruthy();
+    // keyboard opens on "1"; row 2 (qwerty) down, then "c" is row 3 col 2... navigate: down x3 = zxcv row, right x2 = "c"
+    press("down", "down", "down", "right", "right");
+    expect(focused()?.textContent).toBe("c");
+    press("accept");
+    expect(screen.getAllByTestId("game-card")).toHaveLength(1);
+    press("back");
+    expect(screen.queryByTestId("osk")).toBeNull();
+    expect(screen.getAllByTestId("game-card")).toHaveLength(1);
+  });
+
+  it("quick opens the Quick Menu; right on brightness calls setBrightness(old+5); back closes", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    press("quick");
+    expect(screen.getByRole("dialog", { name: "Quick Menu" })).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("slider-brightness").textContent).toContain("50"));
+    press("right");
+    expect(api.setBrightness).toHaveBeenCalledWith(55);
+    press("down", "left");
+    expect(api.setVolume).toHaveBeenCalledWith(35);
+    press("back");
+    expect(screen.queryByRole("dialog", { name: "Quick Menu" })).toBeNull();
+  });
+
+  it("session overlay shows Resume and Close game; Close game calls closeGame", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    session({ kind: "overlay", gameId: "steam:620" });
+    expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Close game" })).toBeTruthy();
+    expect(focused()?.textContent).toBe("Resume");
+    press("down");
+    expect(focused()?.textContent).toBe("Close game");
+    press("accept");
+    expect(api.closeGame).toHaveBeenCalled();
+  });
+
+  it("overlay: Resume calls resume; home/back/tabs never navigate the launcher", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    press("tabNext");
+    session({ kind: "overlay", gameId: "steam:620" });
+    press("home", "back", "tabNext");
+    expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+    press("tabPrev");
+    session({ kind: "overlay", gameId: "steam:620" });
+    press("accept");
+    expect(api.resume).toHaveBeenCalled();
+    session({ kind: "home" });
+    expect(screen.getByRole("tab", { name: "Library" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("overlay: Quick Menu opens over the panel and back returns to the panel", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    session({ kind: "overlay", gameId: "steam:620" });
+    press("down", "down");
+    expect(focused()?.textContent).toBe("Quick Menu");
+    press("accept");
+    expect(screen.getByRole("dialog", { name: "Quick Menu" })).toBeTruthy();
+    press("back");
+    expect(screen.queryByRole("dialog", { name: "Quick Menu" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+  });
+
+  it("launching shows a calm Starting screen; inGame shows nothing interactive; home reloads the library", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    session({ kind: "launching", gameId: "steam:620", since: 0 });
+    expect(screen.getByText("Starting Portal 2…")).toBeTruthy();
+    session({ kind: "inGame", gameId: "steam:620" });
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+    press("accept");
+    expect(api.launch).not.toHaveBeenCalled();
+    const before = api.library.mock.calls.length;
+    session({ kind: "home" });
+    await waitFor(() => expect(api.library.mock.calls.length).toBe(before + 1));
+  });
+
+  it("an empty library with signedIn:false focuses Connect Steam", async () => {
+    fake([], { installed: true, signedIn: false, running: false });
+    render(<App />);
+    await waitFor(() => expect(focused()?.textContent).toBe("Connect Steam"));
+    press("accept");
+    expect(api.connectSteam).toHaveBeenCalled();
+    await waitFor(() => expect(api.steamState).toHaveBeenCalledTimes(2));
+  });
+
+  it("Steam not installed: a message only", async () => {
+    fake([], { installed: false, signedIn: false, running: false });
+    render(<App />);
+    await screen.findByText(/Steam isn’t installed/);
+    expect(screen.queryByRole("button", { name: "Connect Steam" })).toBeNull();
+  });
+
+  it("Settings: accent swatches persist to localStorage and set --accent; shows the release version", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    press("tabNext", "tabNext");
+    expect(await screen.findByText("0.1.0")).toBeTruthy();
+    const swatches = screen.getAllByTestId("swatch");
+    expect(swatches).toHaveLength(6);
+    expect(swatches[0].getAttribute("data-color")).toBe("#5E9CFF");
+    expect(focused()).toBe(swatches[0]);
+    press("right", "accept");
+    const c = swatches[1].getAttribute("data-color")!;
+    expect(localStorage.getItem("atrium.accent")).toBe(c);
+    expect(document.documentElement.style.getPropertyValue("--accent")).toBe(c);
+  });
+
+  it("Settings: Connect Steam shows when installed and not signed in", async () => {
+    fake(GAMES, { installed: true, signedIn: false, running: true });
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    press("tabNext", "tabNext");
+    expect(focused()?.textContent).toBe("Connect Steam");
+    press("accept");
+    expect(api.connectSteam).toHaveBeenCalled();
+  });
+
+  it("artwork that fails to load falls back to an initials tile", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    press("tabNext");
+    const img = screen.getAllByTestId("game-card")[0].querySelector("img")!;
+    fireEvent.error(img);
+    expect(screen.getAllByTestId("game-card")[0].querySelector("img")).toBeNull();
+    expect(screen.getAllByTestId("game-card")[0].textContent).toContain("CS");
+  });
+
+  it("top bar shows battery percent with charging state", async () => {
+    render(<App />);
+    expect(await screen.findByText("76%")).toBeTruthy();
+    expect(screen.getByLabelText(/Battery 76%, charging/)).toBeTruthy();
+  });
+});

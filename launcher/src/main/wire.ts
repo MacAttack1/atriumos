@@ -1,3 +1,4 @@
+import { promises as fsp } from "node:fs";
 import { Gamescope } from "./gamescope/gamescope";
 import { InputPlumber, type BusLike } from "./input/inputplumber";
 import type { Runner } from "./exec";
@@ -5,7 +6,9 @@ import { SessionController } from "./session/controller";
 import { SteamClient, type SpawnDetached } from "./steam/client";
 import { findSteamRoot, readInstalledGames } from "./steam/library";
 import { SystemControls } from "./system/system";
-import { IPC, type Game, type InputAction, type SessionState } from "../shared/types";
+import { IPC, type Game, type InputAction, type ReleaseInfo, type SessionState } from "../shared/types";
+
+const RELEASE_FILE = "/usr/share/atriumos/release";
 
 export interface IpcMainLike {
   handle(channel: string, listener: (event: unknown, ...args: any[]) => unknown): void;
@@ -24,6 +27,7 @@ export interface WireDeps {
   createBus: () => Promise<BusLike>;
   readGames?: (steamRoot: string) => Promise<Game[]>;
   now?: () => number;
+  readFile?: (path: string) => Promise<string>;
   setInterval?: (fn: () => void, ms: number) => unknown;
   clearInterval?: (h: unknown) => void;
 }
@@ -64,6 +68,18 @@ export async function wireServices(win: WindowLike, deps: WireDeps): Promise<Wir
     return lastLibrary;
   };
 
+  const readFile = deps.readFile ?? ((p: string) => fsp.readFile(p, "utf8"));
+  const release = async (): Promise<ReleaseInfo | null> => {
+    try {
+      const kv = Object.fromEntries((await readFile(RELEASE_FILE)).split("\n")
+        .map((l) => l.match(/^\s*([A-Z_]+)\s*=\s*"?(.*?)"?\s*$/)).filter((m): m is RegExpMatchArray => !!m)
+        .map((m) => [m[1], m[2]]));
+      return kv.VERSION ? { name: kv.NAME ?? "AtriumOS", version: kv.VERSION } : null;
+    } catch {
+      return null;
+    }
+  };
+
   const h = deps.ipcMain.handle.bind(deps.ipcMain);
   h(IPC.library, () => library());
   h(IPC.launch, async (_e, gameId: string) => {
@@ -82,6 +98,7 @@ export async function wireServices(win: WindowLike, deps: WireDeps): Promise<Wir
   h(IPC.setWifi, (_e, on: boolean) => system.setWifi(on));
   h(IPC.setBluetooth, (_e, on: boolean) => system.setBluetooth(on));
   h(IPC.setPowerProfile, (_e, p: Parameters<SystemControls["setPowerProfile"]>[0]) => system.setPowerProfile(p));
+  h(IPC.release, () => release());
   h(IPC.power, (_e, a: Parameters<SystemControls["power"]>[0]) => system.power(a));
 
   const setIv = deps.setInterval ?? ((fn, ms) => setInterval(fn, ms));

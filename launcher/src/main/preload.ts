@@ -7,7 +7,7 @@ const CH = {
   library: "library", launch: "launch", closeGame: "closeGame", steamState: "steamState",
   connectSteam: "connectSteam", system: "system", setBrightness: "setBrightness", setVolume: "setVolume",
   setMuted: "setMuted", setWifi: "setWifi", setBluetooth: "setBluetooth", setPowerProfile: "setPowerProfile",
-  power: "power", resume: "resume", input: "input", session: "session",
+  power: "power", resume: "resume", release: "release", input: "input", session: "session",
 } as const;
 
 const api: AtriumApi = {
@@ -25,6 +25,7 @@ const api: AtriumApi = {
   setBluetooth: (on) => ipcRenderer.invoke(CH.setBluetooth, on),
   setPowerProfile: (p) => ipcRenderer.invoke(CH.setPowerProfile, p),
   power: (action) => ipcRenderer.invoke(CH.power, action),
+  release: () => ipcRenderer.invoke(CH.release),
   onInput: (cb) => {
     const h = (_e: unknown, a: InputAction) => cb(a);
     ipcRenderer.on(CH.input, h);

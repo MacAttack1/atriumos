@@ -36,6 +36,17 @@ describe("wireServices", () => {
     }
   });
 
+  it("release reads NAME/VERSION from the release file, null when missing", async () => {
+    const reads: string[] = [];
+    const m = mk({ readFile: async (p: string) => { reads.push(p); return "NAME=AtriumOS\nVERSION=0.1.0\n"; } });
+    await wireServices(m.win, m.deps);
+    expect(await m.handlers.get("release")!({})).toEqual({ name: "AtriumOS", version: "0.1.0" });
+    expect(reads).toEqual(["/usr/share/atriumos/release"]);
+    const m2 = mk({ readFile: async () => { throw new Error("ENOENT"); } });
+    await wireServices(m2.win, m2.deps);
+    expect(await m2.handlers.get("release")!({})).toBeNull();
+  });
+
   it("library is empty without a Steam root", async () => {
     const m = mk({}, false); await wireServices(m.win, m.deps);
     expect(await m.handlers.get("library")!({})).toEqual([]);
