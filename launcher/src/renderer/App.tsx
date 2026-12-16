@@ -55,12 +55,26 @@ export function App() {
   }, [api, loadLibrary, loadSteam, loadSystem]);
 
   // Session changes come from the main process. Coming back home re-reads the library.
-  useEffect(() => api.onSession((s) => {
-    if (s.kind === "home" && lastKind.current !== "home") loadLibrary();
-    if (s.kind !== "overlay" && lastKind.current === "overlay") setQuickOpen(false);
-    lastKind.current = s.kind;
-    setSession(s);
-  }), [api, loadLibrary]);
+  // A renderer that mounts (or reloads) mid-game asks for the current session once; an event
+  // that arrives before that answer is newer, so it wins.
+  useEffect(() => {
+    let heard = false;
+    const apply = (s: SessionState) => {
+      if (s.kind === "home" && lastKind.current !== "home") loadLibrary();
+      if (s.kind !== "overlay" && lastKind.current === "overlay") setQuickOpen(false);
+      lastKind.current = s.kind;
+      setSession(s);
+    };
+    const off = api.onSession((s) => { heard = true; apply(s); });
+    api.session().then((s) => { if (!heard) apply(s); }, (e) => console.error("atrium: session failed", e));
+    return off;
+  }, [api, loadLibrary]);
+
+  // Over a running game the main process owns `back` (it resumes the game) unless a modal is open.
+  useEffect(() => {
+    if (session.kind !== "overlay") return;
+    api.quickMenu(quickOpen).catch((e) => console.error("atrium: quickMenu failed", e));
+  }, [api, quickOpen, session.kind]);
 
   useEffect(() => { applyAccent(accent); }, [accent]);
   useEffect(() => { if (quickOpen) loadSystem(); }, [quickOpen, loadSystem]);

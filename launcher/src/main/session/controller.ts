@@ -24,6 +24,7 @@ export class SessionController {
   private appId: string | null = null;
   private connecting = false;
   private ticking = false;
+  private modal = false; // a renderer modal (Quick Menu) is open over the overlay panel
   private token = 0; // bumped on every launch/reset; stale async steps bail out
 
   constructor(private readonly d: ControllerDeps) {
@@ -32,6 +33,7 @@ export class SessionController {
   }
 
   private set(s: SessionState): void {
+    if (s.kind !== "overlay") this.modal = false;
     this.state = s;
     this.d.emit(s);
   }
@@ -57,9 +59,18 @@ export class SessionController {
       await this.d.input?.setMode("all");
       if (tok !== this.token) return;
       await this.d.gamescope.showOverlay(this.d.windowId, true);
-    } else if (s.kind === "overlay" && (a === "home" || a === "back")) {
+    } else if (s.kind === "overlay" && (a === "home" || (a === "back" && !this.modal))) {
       await this.resume();
     }
+  }
+
+  /**
+   * The renderer reports a modal (the Quick Menu) open over the overlay panel. While it is open,
+   * `back` belongs to the renderer (it closes the modal); `home` still returns to the game.
+   * Ignored outside the overlay, and cleared whenever the session leaves it.
+   */
+  setModal(open: boolean): void {
+    this.modal = open && this.state.kind === "overlay";
   }
 
   /** Leaves the overlay and returns to the running game. No-op elsewhere. */

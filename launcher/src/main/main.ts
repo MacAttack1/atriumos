@@ -4,19 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { run } from "./exec";
 import { spawnDetached } from "./steam/client";
+import { windowOptions } from "./window";
 import { wireServices } from "./wire";
 
 async function createWindow(): Promise<void> {
-  const win = new BrowserWindow({
-    frame: false,
-    fullscreen: true,
-    backgroundColor: "#0E1014",
-    webPreferences: {
-      contextIsolation: true,
-      sandbox: true,
-      preload: path.join(__dirname, "preload.js"),
-    },
-  });
+  const win = new BrowserWindow(windowOptions(path.join(__dirname, "preload.js")));
   const wired = await wireServices(win, {
     ipcMain,
     run,

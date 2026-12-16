@@ -99,6 +99,8 @@ export async function wireServices(win: WindowLike, deps: WireDeps): Promise<Wir
   h(IPC.setBluetooth, (_e, on: boolean) => system.setBluetooth(on));
   h(IPC.setPowerProfile, (_e, p: Parameters<SystemControls["setPowerProfile"]>[0]) => system.setPowerProfile(p));
   h(IPC.release, () => release());
+  h(IPC.getSession, () => controller.state);
+  h(IPC.quickMenu, (_e, open: boolean) => controller.setModal(open === true));
   h(IPC.power, (_e, a: Parameters<SystemControls["power"]>[0]) => system.power(a));
 
   const setIv = deps.setInterval ?? ((fn, ms) => setInterval(fn, ms));

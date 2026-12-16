@@ -15,6 +15,7 @@ const STATUS: SystemStatus = { batteryPercent: 76, charging: true, wifiConnected
 
 let inputCb: ((a: InputAction) => void) | null;
 let sessionCb: ((s: SessionState) => void) | null;
+let initialSession: SessionState = { kind: "home" };
 let api: { [K in keyof AtriumApi]: ReturnType<typeof vi.fn> };
 
 function fake(games: Game[] = GAMES, steam: SteamState = { installed: true, signedIn: true, running: true }) {
@@ -26,6 +27,7 @@ function fake(games: Game[] = GAMES, steam: SteamState = { installed: true, sign
     setMuted: vi.fn(async () => {}), setWifi: vi.fn(async () => {}), setBluetooth: vi.fn(async () => {}),
     setPowerProfile: vi.fn(async () => {}), power: vi.fn(async () => {}),
     release: vi.fn(async () => ({ name: "AtriumOS", version: "0.1.0" })),
+    quickMenu: vi.fn(async () => {}), session: vi.fn(async () => initialSession),
     onInput: vi.fn((cb) => { inputCb = cb; return () => { inputCb = null; }; }),
     onSession: vi.fn((cb) => { sessionCb = cb; return () => { sessionCb = null; }; }),
   };
@@ -36,7 +38,7 @@ const press = (...as: InputAction[]) => { for (const a of as) act(() => { inputC
 const session = (s: SessionState) => act(() => { sessionCb!(s); });
 const focused = () => document.querySelector("[data-focused='true']");
 
-beforeEach(() => { localStorage.clear(); fake(); });
+beforeEach(() => { localStorage.clear(); initialSession = { kind: "home" }; fake(); });
 afterEach(() => cleanup());
 
 describe("App", () => {
@@ -166,6 +168,42 @@ describe("App", () => {
     press("back");
     expect(screen.queryByRole("dialog", { name: "Quick Menu" })).toBeNull();
     expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+  });
+
+  it("overlay: tells the main process while the Quick Menu is open over the panel", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    session({ kind: "overlay", gameId: "steam:620" });
+    press("quick");
+    expect(api.quickMenu).toHaveBeenLastCalledWith(true);
+    press("back");
+    expect(api.quickMenu).toHaveBeenLastCalledWith(false);
+    press("down", "down", "accept");
+    expect(api.quickMenu).toHaveBeenLastCalledWith(true);
+  });
+
+  it("the Quick Menu outside the overlay never sets the main-process modal flag", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    press("quick");
+    expect(api.quickMenu).not.toHaveBeenCalledWith(true);
+  });
+
+  it("mounting mid-game asks for the current session and shows the in-game panel", async () => {
+    initialSession = { kind: "overlay", gameId: "steam:620" };
+    render(<App />);
+    expect(await screen.findByRole("button", { name: "Resume" })).toBeTruthy();
+    expect(api.session).toHaveBeenCalled();
+  });
+
+  it("a session event that arrives before the getter resolves wins", async () => {
+    let resolve!: (s: SessionState) => void;
+    api.session = vi.fn(() => new Promise<SessionState>((r) => { resolve = r; }));
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    session({ kind: "launching", gameId: "steam:620", since: 0 });
+    await act(async () => { resolve({ kind: "home" }); });
+    expect(screen.getByText("Starting Portal 2…")).toBeTruthy();
   });
 
   it("launching shows a calm Starting screen; inGame shows nothing interactive; home reloads the library", async () => {

@@ -66,6 +66,58 @@ describe("SessionController", () => {
     }
   });
 
+  it("back with the overlay Quick Menu open does not resume; home still does", async () => {
+    const s = await inGame();
+    await s.c.onInput("home");
+    s.c.setModal(true);
+    await s.c.onInput("back");
+    expect(s.c.state).toEqual({ kind: "overlay", gameId: "steam:620" });
+    await s.c.onInput("home");
+    expect(s.c.state).toEqual({ kind: "inGame", gameId: "steam:620" });
+  });
+
+  it("back with the Quick Menu closed again resumes", async () => {
+    const s = await inGame();
+    await s.c.onInput("home");
+    s.c.setModal(true);
+    s.c.setModal(false);
+    await s.c.onInput("back");
+    expect(s.c.state).toEqual({ kind: "inGame", gameId: "steam:620" });
+  });
+
+  it("the modal flag resets when the session leaves the overlay", async () => {
+    const s = await inGame();
+    await s.c.onInput("home");
+    s.c.setModal(true);
+    await s.c.resume();
+    await s.c.onInput("home");
+    expect(s.c.state.kind).toBe("overlay");
+    await s.c.onInput("back");
+    expect(s.c.state).toEqual({ kind: "inGame", gameId: "steam:620" });
+  });
+
+  it("the modal flag is ignored outside the overlay", async () => {
+    const s = await inGame();
+    s.c.setModal(true);
+    await s.c.onInput("home");
+    await s.c.onInput("back");
+    expect(s.c.state).toEqual({ kind: "inGame", gameId: "steam:620" });
+  });
+
+  it("the modal flag resets when the game exits during the overlay", async () => {
+    const s = await inGame();
+    await s.c.onInput("home");
+    s.c.setModal(true);
+    s.setApps([]);
+    await s.c.tick();
+    expect(s.c.state.kind).toBe("home");
+    s.setApps([620]);
+    await s.c.launch(game); await s.c.tick();
+    await s.c.onInput("home");
+    await s.c.onInput("back");
+    expect(s.c.state).toEqual({ kind: "inGame", gameId: "steam:620" });
+  });
+
   it("resume from overlay returns to the game; elsewhere it is a no-op", async () => {
     const s = await inGame();
     await s.c.resume();

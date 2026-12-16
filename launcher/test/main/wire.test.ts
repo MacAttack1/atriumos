@@ -47,6 +47,19 @@ describe("wireServices", () => {
     expect(await m2.handlers.get("release")!({})).toBeNull();
   });
 
+  it("getSession returns the controller state; quickMenu sets the overlay modal flag", async () => {
+    const m = mk(); const w = await wireServices(m.win, m.deps);
+    expect(await m.handlers.get("getSession")!({})).toEqual({ kind: "home" });
+    w.controller.state = { kind: "overlay", gameId: "steam:620" };
+    expect(await m.handlers.get("getSession")!({})).toEqual({ kind: "overlay", gameId: "steam:620" });
+    await m.handlers.get("quickMenu")!({}, true);
+    await w.controller.onInput("back");
+    expect(w.controller.state.kind).toBe("overlay");
+    await m.handlers.get("quickMenu")!({}, false);
+    await w.controller.onInput("back");
+    expect(w.controller.state.kind).toBe("inGame");
+  });
+
   it("library is empty without a Steam root", async () => {
     const m = mk({}, false); await wireServices(m.win, m.deps);
     expect(await m.handlers.get("library")!({})).toEqual([]);

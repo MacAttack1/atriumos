@@ -20,9 +20,13 @@ export interface AtriumApi {
   power(action: "sleep"|"restart"|"shutdown"|"desktop"): Promise<void>;
   /** NAME/VERSION from /usr/share/atriumos/release; null when unreadable. */
   release(): Promise<ReleaseInfo|null>;
+  /** The current session, for a renderer that mounts or reloads mid-game. */
+  session(): Promise<SessionState>;
+  /** Tells the main process a modal (Quick Menu) is open over the in-game panel, so `back` stays in the renderer. */
+  quickMenu(open: boolean): Promise<void>;
   onInput(cb: (a: InputAction) => void): () => void; onSession(cb: (s: SessionState) => void): () => void;
 }
 export const IPC = { library:"library", launch:"launch", closeGame:"closeGame", steamState:"steamState",
   connectSteam:"connectSteam", system:"system", setBrightness:"setBrightness", setVolume:"setVolume",
   setMuted:"setMuted", setWifi:"setWifi", setBluetooth:"setBluetooth", setPowerProfile:"setPowerProfile",
-  power:"power", resume:"resume", release:"release", input:"input", session:"session" } as const;
+  power:"power", resume:"resume", release:"release", getSession:"getSession", quickMenu:"quickMenu", input:"input", session:"session" } as const;
