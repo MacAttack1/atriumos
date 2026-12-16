@@ -11,7 +11,7 @@ export interface SystemStatus { batteryPercent: number|null; charging: boolean; 
   muted: boolean; bluetoothOn: boolean|null; powerProfile: "power-saver"|"balanced"|"performance"|null }
 export interface SteamState { installed: boolean; signedIn: boolean; running: boolean }
 export interface AtriumApi {
-  library(): Promise<Game[]>; launch(gameId: string): Promise<void>; closeGame(): Promise<void>;
+  library(): Promise<Game[]>; launch(gameId: string): Promise<void>; closeGame(): Promise<void>; resume(): Promise<void>;
   steamState(): Promise<SteamState>; connectSteam(): Promise<void>;
   system(): Promise<SystemStatus>; setBrightness(v: number): Promise<void>; setVolume(v: number): Promise<void>;
   setMuted(m: boolean): Promise<void>; setWifi(on: boolean): Promise<void>; setBluetooth(on: boolean): Promise<void>;
@@ -22,4 +22,4 @@ export interface AtriumApi {
 export const IPC = { library:"library", launch:"launch", closeGame:"closeGame", steamState:"steamState",
   connectSteam:"connectSteam", system:"system", setBrightness:"setBrightness", setVolume:"setVolume",
   setMuted:"setMuted", setWifi:"setWifi", setBluetooth:"setBluetooth", setPowerProfile:"setPowerProfile",
-  power:"power", input:"input", session:"session" } as const;
+  power:"power", resume:"resume", input:"input", session:"session" } as const;

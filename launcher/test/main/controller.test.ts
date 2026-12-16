@@ -1,0 +1,213 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { SessionController } from "../../src/main/session/controller";
+import type { Game, SessionState } from "../../src/shared/types";
+
+const game: Game = { id: "steam:620", store: "steam", appId: "620", title: "Portal 2", installed: true,
+  art: { portrait: "", hero: "" } };
+
+function setup(withInput = true) {
+  let apps: number[] = [];
+  let t = 1000;
+  const gamescope = {
+    showOverlay: vi.fn(async () => {}), focusApp: vi.fn(async () => {}), focusLauncher: vi.fn(async () => {}),
+    focusableApps: vi.fn(async () => apps),
+  };
+  const input = { setMode: vi.fn(async () => {}) };
+  const steam = { launch: vi.fn(), closeGame: vi.fn(async () => {}) };
+  const emitted: SessionState[] = [];
+  const c = new SessionController({
+    gamescope: gamescope as never, input: withInput ? (input as never) : null, steam: steam as never,
+    windowId: 42, now: () => t, emit: (s) => emitted.push(s),
+  });
+  return { c, gamescope, input, steam, emitted, setApps: (a: number[]) => { apps = a; }, advance: (ms: number) => { t += ms; } };
+}
+
+describe("SessionController", () => {
+  it("starts at home", () => { expect(setup().c.state).toEqual({ kind: "home" }); });
+
+  it("launch -> launching, then inGame once the app window exists", async () => {
+    const s = setup();
+    await s.c.launch(game);
+    expect(s.c.state).toEqual({ kind: "launching", gameId: "steam:620", since: 1000 });
+    expect(s.steam.launch).toHaveBeenCalledWith("620");
+    expect(s.input.setMode).toHaveBeenCalledWith("pass");
+    expect(s.gamescope.showOverlay).toHaveBeenCalledWith(42, false);
+    expect(s.gamescope.focusApp).toHaveBeenCalledWith(620);
+    await s.c.tick();
+    expect(s.c.state.kind).toBe("launching");
+    s.setApps([620]);
+    await s.c.tick();
+    expect(s.c.state).toEqual({ kind: "inGame", gameId: "steam:620" });
+  });
+
+  async function inGame() {
+    const s = setup(); s.setApps([620]);
+    await s.c.launch(game); await s.c.tick();
+    s.input.setMode.mockClear(); s.gamescope.showOverlay.mockClear();
+    return s;
+  }
+
+  it("home in game opens the overlay (mode all, STEAM_OVERLAY on)", async () => {
+    const s = await inGame();
+    await s.c.onInput("home");
+    expect(s.c.state).toEqual({ kind: "overlay", gameId: "steam:620" });
+    expect(s.input.setMode).toHaveBeenCalledWith("all");
+    expect(s.gamescope.showOverlay).toHaveBeenCalledWith(42, true);
+  });
+
+  it("back and home in the overlay return to the game (mode pass)", async () => {
+    for (const a of ["back", "home"] as const) {
+      const s = await inGame();
+      await s.c.onInput("home");
+      await s.c.onInput(a);
+      expect(s.c.state).toEqual({ kind: "inGame", gameId: "steam:620" });
+      expect(s.input.setMode).toHaveBeenLastCalledWith("pass");
+      expect(s.gamescope.showOverlay).toHaveBeenLastCalledWith(42, false);
+    }
+  });
+
+  it("resume from overlay returns to the game; elsewhere it is a no-op", async () => {
+    const s = await inGame();
+    await s.c.resume();
+    expect(s.c.state.kind).toBe("inGame");
+    expect(s.input.setMode).not.toHaveBeenCalled();
+    await s.c.onInput("home");
+    await s.c.resume();
+    expect(s.c.state).toEqual({ kind: "inGame", gameId: "steam:620" });
+    expect(s.input.setMode).toHaveBeenLastCalledWith("pass");
+    expect(s.gamescope.showOverlay).toHaveBeenLastCalledWith(42, false);
+    const h = setup(); await h.c.resume();
+    expect(h.c.state.kind).toBe("home");
+    expect(h.emitted).toEqual([]);
+  });
+
+  it("other input is ignored in game and at home", async () => {
+    const s = await inGame();
+    await s.c.onInput("back"); await s.c.onInput("accept");
+    expect(s.c.state.kind).toBe("inGame");
+    const h = setup(); await h.c.onInput("home");
+    expect(h.c.state.kind).toBe("home");
+  });
+
+  it("game disappearing returns home and resets", async () => {
+    for (const open of [false, true]) {
+      const s = await inGame();
+      if (open) await s.c.onInput("home");
+      s.setApps([]); s.input.setMode.mockClear(); s.gamescope.showOverlay.mockClear();
+      await s.c.tick();
+      expect(s.c.state).toEqual({ kind: "home" });
+      expect(s.gamescope.focusLauncher).toHaveBeenCalled();
+      expect(s.gamescope.showOverlay).toHaveBeenCalledWith(42, false);
+      expect(s.input.setMode).toHaveBeenCalledWith("all");
+    }
+  });
+
+  it("launch with no window times out to home after 90s", async () => {
+    const s = setup();
+    await s.c.launch(game);
+    s.advance(89_999); await s.c.tick();
+    expect(s.c.state.kind).toBe("launching");
+    s.advance(1); await s.c.tick();
+    expect(s.c.state).toEqual({ kind: "home" });
+    expect(s.gamescope.focusLauncher).toHaveBeenCalled();
+    expect(s.input.setMode).toHaveBeenLastCalledWith("all");
+  });
+
+  it("works with no InputPlumber", async () => {
+    const s = setup(false); s.setApps([620]);
+    await s.c.launch(game); await s.c.tick();
+    await s.c.onInput("home");
+    expect(s.c.state.kind).toBe("overlay");
+    await s.c.onInput("back");
+    s.setApps([]); await s.c.tick();
+    expect(s.c.state.kind).toBe("home");
+  });
+
+  it("closeGame closes the app and resets home", async () => {
+    const s = await inGame();
+    await s.c.closeGame();
+    expect(s.steam.closeGame).toHaveBeenCalledWith("620");
+    expect(s.c.state).toEqual({ kind: "home" });
+    expect(s.gamescope.focusLauncher).toHaveBeenCalled();
+    expect(s.input.setMode).toHaveBeenLastCalledWith("all");
+  });
+
+  it("emits every state", async () => {
+    const s = setup(); s.setApps([620]);
+    await s.c.launch(game); await s.c.tick(); await s.c.onInput("home"); await s.c.onInput("back");
+    s.setApps([]); await s.c.tick();
+    expect(s.emitted.map((e) => e.kind)).toEqual(["launching", "inGame", "overlay", "inGame", "home"]);
+  });
+
+  it("ignores a second launch while not home", async () => {
+    const s = setup(); await s.c.launch(game); await s.c.launch({ ...game, appId: "7", id: "steam:7" });
+    expect(s.steam.launch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("SessionController.connectSteam", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  function mk(opts: { windowAfter?: number; signedInAfter?: number }) {
+    let elapsed = 0;
+    const tm = setInterval(() => {}, 1e9); clearInterval(tm);
+    const gamescope = {
+      findWindowByClass: vi.fn(async () => (opts.windowAfter !== undefined && Date.now() - start >= opts.windowAfter ? 99 : null)),
+      focusWindow: vi.fn(async () => {}), clearFocusWindow: vi.fn(async () => {}), focusLauncher: vi.fn(async () => {}),
+    };
+    const start = Date.now();
+    const steam = {
+      connect: vi.fn(), startHidden: vi.fn(async () => {}),
+      state: vi.fn(async () => ({ installed: true, running: true,
+        signedIn: opts.signedInAfter !== undefined && Date.now() - start >= opts.signedInAfter })),
+    };
+    void elapsed;
+    const c = new SessionController({ gamescope: gamescope as never, input: null, steam: steam as never,
+      windowId: 1, now: () => Date.now(), emit: () => {} });
+    return { c, gamescope, steam };
+  }
+
+  it("focuses the Steam window, waits for sign-in, then restores the launcher and starts hidden", async () => {
+    const { c, gamescope, steam } = mk({ windowAfter: 3000, signedInAfter: 20_000 });
+    const p = c.connectSteam();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(steam.connect).toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(gamescope.focusWindow).toHaveBeenCalledWith(99);
+    expect(gamescope.clearFocusWindow).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(20_000);
+    await p;
+    expect(gamescope.clearFocusWindow).toHaveBeenCalled();
+    expect(gamescope.focusLauncher).toHaveBeenCalled();
+    expect(steam.startHidden).toHaveBeenCalled();
+  });
+
+  it("no window within 30s still refocuses the launcher", async () => {
+    const { c, gamescope, steam } = mk({});
+    const p = c.connectSteam();
+    await vi.advanceTimersByTimeAsync(31_000);
+    await p;
+    expect(gamescope.focusWindow).not.toHaveBeenCalled();
+    expect(gamescope.clearFocusWindow).toHaveBeenCalled();
+    expect(gamescope.focusLauncher).toHaveBeenCalled();
+    expect(steam.startHidden).not.toHaveBeenCalled();
+  });
+
+  it("gives up after 10 minutes without sign-in but restores the launcher", async () => {
+    const { c, gamescope } = mk({ windowAfter: 0 });
+    const p = c.connectSteam();
+    await vi.advanceTimersByTimeAsync(11 * 60_000);
+    await p;
+    expect(gamescope.focusLauncher).toHaveBeenCalled();
+    expect(gamescope.clearFocusWindow).toHaveBeenCalled();
+  });
+
+  it("ignores concurrent calls", async () => {
+    const { c, steam } = mk({ windowAfter: 0, signedInAfter: 2000 });
+    const p1 = c.connectSteam(); const p2 = c.connectSteam();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await Promise.all([p1, p2]);
+    expect(steam.connect).toHaveBeenCalledTimes(1);
+  });
+});

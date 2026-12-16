@@ -7,13 +7,14 @@ const CH = {
   library: "library", launch: "launch", closeGame: "closeGame", steamState: "steamState",
   connectSteam: "connectSteam", system: "system", setBrightness: "setBrightness", setVolume: "setVolume",
   setMuted: "setMuted", setWifi: "setWifi", setBluetooth: "setBluetooth", setPowerProfile: "setPowerProfile",
-  power: "power", input: "input", session: "session",
+  power: "power", resume: "resume", input: "input", session: "session",
 } as const;
 
 const api: AtriumApi = {
   library: () => ipcRenderer.invoke(CH.library),
   launch: (gameId) => ipcRenderer.invoke(CH.launch, gameId),
   closeGame: () => ipcRenderer.invoke(CH.closeGame),
+  resume: () => ipcRenderer.invoke(CH.resume),
   steamState: () => ipcRenderer.invoke(CH.steamState),
   connectSteam: () => ipcRenderer.invoke(CH.connectSteam),
   system: () => ipcRenderer.invoke(CH.system),

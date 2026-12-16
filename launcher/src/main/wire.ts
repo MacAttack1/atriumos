@@ -1,0 +1,113 @@
+import { Gamescope } from "./gamescope/gamescope";
+import { InputPlumber, type BusLike } from "./input/inputplumber";
+import type { Runner } from "./exec";
+import { SessionController } from "./session/controller";
+import { SteamClient, type SpawnDetached } from "./steam/client";
+import { findSteamRoot, readInstalledGames } from "./steam/library";
+import { SystemControls } from "./system/system";
+import { IPC, type Game, type InputAction, type SessionState } from "../shared/types";
+
+export interface IpcMainLike {
+  handle(channel: string, listener: (event: unknown, ...args: any[]) => unknown): void;
+}
+export interface WindowLike {
+  webContents: { send(channel: string, ...args: unknown[]): void };
+  getNativeWindowHandle(): Buffer;
+}
+export interface WireDeps {
+  ipcMain: IpcMainLike;
+  run: Runner;
+  display?: string;
+  homedir: string;
+  exists: (p: string) => boolean;
+  spawnDetached: SpawnDetached;
+  createBus: () => Promise<BusLike>;
+  readGames?: (steamRoot: string) => Promise<Game[]>;
+  now?: () => number;
+  setInterval?: (fn: () => void, ms: number) => unknown;
+  clearInterval?: (h: unknown) => void;
+}
+
+export interface Wired {
+  controller: SessionController;
+  /** Call once the window is ready: gamescope init, input intercept, Steam, polling. */
+  start(): Promise<void>;
+  stop(): void;
+}
+
+/** Builds every main-process service and registers all IPC handlers. */
+export async function wireServices(win: WindowLike, deps: WireDeps): Promise<Wired> {
+  const gamescope = new Gamescope(deps.run, deps.display);
+  const steamRoot = findSteamRoot(deps.homedir, deps.exists);
+  const steam = new SteamClient({ steamRoot, run: deps.run, spawnDetached: deps.spawnDetached });
+  const system = new SystemControls(deps.run);
+  const readGames = deps.readGames ?? ((r: string) => readInstalledGames(r));
+
+  // No InputPlumber (desktop, VM): input stays null and the renderer's Gamepad/keyboard fallback is used.
+  let input: InputPlumber | null = null;
+  try {
+    const ip = new InputPlumber(await deps.createBus());
+    if (await ip.connect()) input = ip;
+  } catch {
+    input = null;
+  }
+
+  const windowId = win.getNativeWindowHandle().readUInt32LE(0);
+  const controller = new SessionController({
+    gamescope, input, steam, windowId, now: deps.now ?? Date.now,
+    emit: (s: SessionState) => win.webContents.send(IPC.session, s),
+  });
+
+  let lastLibrary: Game[] = [];
+  const library = async (): Promise<Game[]> => {
+    lastLibrary = steamRoot ? await readGames(steamRoot) : [];
+    return lastLibrary;
+  };
+
+  const h = deps.ipcMain.handle.bind(deps.ipcMain);
+  h(IPC.library, () => library());
+  h(IPC.launch, async (_e, gameId: string) => {
+    let game = lastLibrary.find((g) => g.id === gameId);
+    if (!game) game = (await library()).find((g) => g.id === gameId);
+    if (game) await controller.launch(game);
+  });
+  h(IPC.closeGame, () => controller.closeGame());
+  h(IPC.resume, () => controller.resume());
+  h(IPC.steamState, () => steam.state());
+  h(IPC.connectSteam, () => controller.connectSteam());
+  h(IPC.system, () => system.status());
+  h(IPC.setBrightness, (_e, v: number) => system.setBrightness(v));
+  h(IPC.setVolume, (_e, v: number) => system.setVolume(v));
+  h(IPC.setMuted, (_e, m: boolean) => system.setMuted(m));
+  h(IPC.setWifi, (_e, on: boolean) => system.setWifi(on));
+  h(IPC.setBluetooth, (_e, on: boolean) => system.setBluetooth(on));
+  h(IPC.setPowerProfile, (_e, p: Parameters<SystemControls["setPowerProfile"]>[0]) => system.setPowerProfile(p));
+  h(IPC.power, (_e, a: Parameters<SystemControls["power"]>[0]) => system.power(a));
+
+  const setIv = deps.setInterval ?? ((fn, ms) => setInterval(fn, ms));
+  const clearIv = deps.clearInterval ?? ((hd) => clearInterval(hd as ReturnType<typeof setInterval>));
+  let timer: unknown = null;
+  let unsubscribe: (() => void) | null = null;
+
+  return {
+    controller,
+    async start() {
+      await gamescope.init(windowId);
+      await input?.setMode("all");
+      if (input) {
+        unsubscribe = await input.onAction((a: InputAction) => {
+          void controller.onInput(a);
+          win.webContents.send(IPC.input, a);
+        });
+      }
+      void steam.startHidden();
+      timer = setIv(() => { void controller.tick(); }, controller.pollMs);
+    },
+    stop() {
+      if (timer !== null) clearIv(timer);
+      timer = null;
+      unsubscribe?.();
+      unsubscribe = null;
+    },
+  };
+}
