@@ -9,10 +9,10 @@ function setup(withInput = true) {
   let apps: number[] | null = [];
   let t = 1000;
   const gamescope = {
-    showOverlay: vi.fn(async () => {}), focusApp: vi.fn(async () => {}), focusLauncher: vi.fn(async () => {}),
+    showOverlay: vi.fn(async (_w: number, _on: boolean) => {}), focusApp: vi.fn(async () => {}), focusLauncher: vi.fn(async () => {}),
     focusableApps: vi.fn(async () => apps),
   };
-  const input = { setMode: vi.fn(async () => {}) };
+  const input = { setMode: vi.fn(async (_m: string) => {}) };
   const steam = { launch: vi.fn(), closeGame: vi.fn(async () => {}) };
   const emitted: SessionState[] = [];
   const c = new SessionController({
@@ -257,8 +257,9 @@ describe("SessionController stale async steps", () => {
     const d = deferred<void>();
     s.input.setMode.mockImplementationOnce(() => d.p);
     const launching = s.c.launch(game);
-    await s.c.closeGame();
-    d.res(); await launching;
+    const closing = s.c.closeGame(); // its reset is queued behind the launch's in-flight step
+    await Promise.resolve();
+    d.res(); await launching; await closing;
     expect(s.c.state.kind).toBe("home");
     expect(s.gamescope.focusApp).not.toHaveBeenCalled();
   });
@@ -352,5 +353,51 @@ describe("SessionController.connectSteam", () => {
     await vi.advanceTimersByTimeAsync(10_000);
     await Promise.all([p1, p2]);
     expect(steam.connect).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("SessionController: InputPlumber mode follows the session (I2)", () => {
+  const deferred = () => { let res!: () => void; const p = new Promise<void>((r) => { res = r; }); return { p, res }; };
+
+  async function inGame() {
+    const s = setup(); s.setApps([620]);
+    await s.c.launch(game); await s.c.tick();
+    s.input.setMode.mockClear(); s.gamescope.showOverlay.mockClear();
+    return s;
+  }
+
+  it("quick (Guide+A) in game opens the overlay with the Quick Menu instead of leaving the game without input", async () => {
+    const s = await inGame();
+    await s.c.onInput("quick");
+    expect(s.c.state).toEqual({ kind: "overlay", gameId: "steam:620", quick: true });
+    expect(s.input.setMode).toHaveBeenLastCalledWith("all");
+    expect(s.gamescope.showOverlay).toHaveBeenLastCalledWith(42, true);
+  });
+
+  it("Guide while launching puts the device back in pass mode", async () => {
+    for (const a of ["home", "quick"] as const) {
+      const s = setup();
+      await s.c.launch(game);
+      s.input.setMode.mockClear();
+      await s.c.onInput(a);
+      expect(s.c.state.kind).toBe("launching");
+      expect(s.input.setMode).toHaveBeenCalledWith("pass");
+      expect(s.input.setMode).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("a Home double-tap in game ends in the state of the last press: game, pass mode, overlay hidden", async () => {
+    const s = await inGame();
+    const calls: string[] = [];
+    const slow = deferred();
+    s.input.setMode.mockImplementation(async (m: string) => { calls.push("mode:" + m); if (m === "all") await slow.p; });
+    s.gamescope.showOverlay.mockImplementation(async (_w: number, on: boolean) => { calls.push("overlay:" + on); });
+    const first = s.c.onInput("home");      // overlay: all, overlay on (setMode("all") is slow)
+    const second = s.c.onInput("home");     // resume: pass, overlay off
+    await Promise.resolve();
+    slow.res();
+    await first; await second;
+    expect(s.c.state).toEqual({ kind: "inGame", gameId: "steam:620" });
+    expect(calls).toEqual(["mode:all", "overlay:true", "mode:pass", "overlay:false"]);
   });
 });

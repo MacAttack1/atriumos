@@ -130,8 +130,11 @@ export async function wireServices(win: WindowLike, deps: WireDeps): Promise<Wir
       await step("input.onAction", async () => {
         if (!input) return;
         unsubscribe = await input.onAction((a: InputAction) => {
+          // In game (or while it starts) the controller owns the input and the renderer ignores it; a
+          // forwarded quick would also close the Quick Menu the overlay just opened.
+          const kind = controller.state.kind;
           void controller.onInput(a).catch((e) => console.error("atrium: input handling failed", e));
-          win.webContents.send(IPC.input, a);
+          if (kind !== "inGame" && kind !== "launching") win.webContents.send(IPC.input, a);
         });
       });
       await step("steam.startHidden", () => steam.startHidden());

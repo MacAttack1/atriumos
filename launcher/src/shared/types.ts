@@ -5,7 +5,9 @@ export interface Game { id: string /* "steam:620" */; store: Store; appId: strin
   installed: boolean; sizeBytes?: number; lastPlayed?: number /* unix s */; art: GameArt }
 export type InputAction = "up"|"down"|"left"|"right"|"accept"|"back"|"home"|"quick"|"tabPrev"|"tabNext"|"action"|"context";
 export type SessionState = { kind: "home" } | { kind: "launching"; gameId: string; since: number }
-  | { kind: "inGame"; gameId: string } | { kind: "overlay"; gameId: string };
+  | { kind: "inGame"; gameId: string }
+  /** quick: opened by the in-game Quick Menu chord, so the renderer opens the Quick Menu over the panel. */
+  | { kind: "overlay"; gameId: string; quick?: true };
 export interface SystemStatus { batteryPercent: number|null; charging: boolean; wifiConnected: boolean;
   wifiSsid: string|null; brightness: number|null /* 0-100 */; volume: number|null /* 0-100 */;
   muted: boolean; bluetoothOn: boolean|null; powerProfile: "power-saver"|"balanced"|"performance"|null }

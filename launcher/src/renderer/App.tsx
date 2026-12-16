@@ -95,6 +95,8 @@ export function App() {
     const apply = (s: SessionState) => {
       if (s.kind === "home" && lastKind.current !== "home") loadLibrary();
       if (s.kind !== "overlay" && lastKind.current === "overlay") setQuickOpen(false);
+      // The in-game Quick Menu chord opens the overlay with the Quick Menu already up.
+      if (s.kind === "overlay" && s.quick && lastKind.current !== "overlay") setQuickOpen(true);
       lastKind.current = s.kind;
       setSession(s);
     };

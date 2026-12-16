@@ -30,6 +30,8 @@ export class SessionController {
   private absentPolls = 0; // successful polls in a row where the running game's window was missing
   private modal = false; // a renderer modal (Quick Menu) is open over the overlay panel
   private token = 0; // bumped on every launch/reset; stale async steps bail out
+  /** Every transition's side effects (InputPlumber mode, gamescope properties) run one transition at a time. */
+  private queue: Promise<void> = Promise.resolve();
 
   constructor(private readonly d: ControllerDeps) {
     this.pollMs = d.pollMs ?? 1000;
@@ -42,27 +44,54 @@ export class SessionController {
     this.d.emit(s);
   }
 
+  /**
+   * Queues a transition's side effects behind every earlier transition's, so fast presses (a Home
+   * double-tap) can never interleave their D-Bus and X property writes: the last transition's
+   * effects always land last. Steps stop early once the session they belong to has ended (token).
+   */
+  private effects(tok: number, steps: Array<() => Promise<unknown> | undefined>): Promise<void> {
+    const run = async () => {
+      for (const step of steps) {
+        if (tok !== this.token) return;
+        await step();
+      }
+    };
+    const p = this.queue.then(run, run);
+    this.queue = p.catch(() => {});
+    return p;
+  }
+
   async launch(game: Game): Promise<void> {
     if (this.state.kind !== "home") return;
     const tok = ++this.token;
     this.appId = game.appId;
     this.set({ kind: "launching", gameId: game.id, since: this.d.now() });
     this.d.steam.launch(game.appId);
-    await this.d.input?.setMode("pass");
-    if (tok !== this.token) return;
-    await this.d.gamescope.showOverlay(this.d.windowId, false);
-    if (tok !== this.token) return;
-    await this.d.gamescope.focusApp(Number(game.appId));
+    await this.effects(tok, [
+      () => this.d.input?.setMode("pass"),
+      () => this.d.gamescope.showOverlay(this.d.windowId, false),
+      () => this.d.gamescope.focusApp(Number(game.appId)),
+    ]);
   }
 
+  /**
+   * Input from InputPlumber. In a game the device is in pass mode with Guide as its activation:
+   * pressing Guide switches the device to ALL by itself, so a Guide press (home, or the Guide+A
+   * quick chord) must always end somewhere the launcher can be driven, or back in pass mode.
+   */
   async onInput(a: InputAction): Promise<void> {
     const s = this.state;
-    if (s.kind === "inGame" && a === "home") {
+    const guide = a === "home" || a === "quick";
+    if (s.kind === "inGame" && guide) {
       const tok = this.token;
-      this.set({ kind: "overlay", gameId: s.gameId });
-      await this.d.input?.setMode("all");
-      if (tok !== this.token) return;
-      await this.d.gamescope.showOverlay(this.d.windowId, true);
+      this.set(a === "quick" ? { kind: "overlay", gameId: s.gameId, quick: true } : { kind: "overlay", gameId: s.gameId });
+      await this.effects(tok, [
+        () => this.d.input?.setMode("all"),
+        () => this.d.gamescope.showOverlay(this.d.windowId, true),
+      ]);
+    } else if (s.kind === "launching" && guide) {
+      // Nothing to show yet: give the starting game its controller back.
+      await this.effects(this.token, [() => this.d.input?.setMode("pass")]);
     } else if (s.kind === "overlay" && (a === "home" || (a === "back" && !this.modal))) {
       await this.resume();
     }
@@ -83,9 +112,10 @@ export class SessionController {
     if (s.kind !== "overlay") return;
     const tok = this.token;
     this.set({ kind: "inGame", gameId: s.gameId });
-    await this.d.input?.setMode("pass");
-    if (tok !== this.token) return;
-    await this.d.gamescope.showOverlay(this.d.windowId, false);
+    await this.effects(tok, [
+      () => this.d.input?.setMode("pass"),
+      () => this.d.gamescope.showOverlay(this.d.windowId, false),
+    ]);
   }
 
   async tick(): Promise<void> {
@@ -130,11 +160,11 @@ export class SessionController {
     const tok = this.token;
     this.appId = null;
     this.set({ kind: "home" });
-    await this.d.gamescope.focusLauncher();
-    if (tok !== this.token) return;
-    await this.d.gamescope.showOverlay(this.d.windowId, false);
-    if (tok !== this.token) return;
-    await this.d.input?.setMode("all");
+    await this.effects(tok, [
+      () => this.d.gamescope.focusLauncher(),
+      () => this.d.gamescope.showOverlay(this.d.windowId, false),
+      () => this.d.input?.setMode("all"),
+    ]);
   }
 
   /** Shows Steam's sign-in above the launcher, then always restores the launcher. Home only. */

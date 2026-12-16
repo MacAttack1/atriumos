@@ -125,6 +125,24 @@ describe("wireServices", () => {
     handlers[0]("ui_up", 1);
     expect(m.sent).toContainEqual(["input", "up"]);
   });
+
+  it("in game, input the controller acts on is not also sent to the renderer (quick would close the menu it opens)", async () => {
+    const handlers: Array<(e: string, v: number) => void> = [];
+    const iface = { on: (_s: string, cb: any) => handlers.push(cb) };
+    const props = { Get: async () => ({ value: ["/t1"] }), Set: async () => {} };
+    const bus = { getProxyObject: async (_s: string, _p: string) => ({
+      nodes: ["/org/shadowblip/InputPlumber/CompositeDevice0"],
+      getInterface: (n: string) => (n.endsWith("Properties") ? props : n.endsWith("DBusDevice") ? iface : { SetInterceptActivation: async () => {} }) }) };
+    const m = mk({ createBus: async () => bus as never }); const w = await wireServices(m.win, m.deps);
+    await w.start();
+    w.controller.state = { kind: "inGame", gameId: "steam:620" };
+    m.sent.length = 0;
+    handlers[0]("ui_quick", 1);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(m.sent).toContainEqual(["session", { kind: "overlay", gameId: "steam:620", quick: true }]);
+    expect(m.sent.filter(([c]) => c === "input")).toEqual([]);
+    w.stop();
+  });
 });
 
 describe("wireServices: Steam installed after the launcher started (fresh device)", () => {

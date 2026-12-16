@@ -176,6 +176,18 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
   });
 
+  it("overlay opened by the in-game quick chord shows the Quick Menu over the panel", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    session({ kind: "inGame", gameId: "steam:620" });
+    session({ kind: "overlay", gameId: "steam:620", quick: true });
+    expect(screen.getByRole("dialog", { name: "Quick Menu" })).toBeTruthy();
+    expect(api.quickMenu).toHaveBeenLastCalledWith(true);
+    press("back");
+    expect(screen.queryByRole("dialog", { name: "Quick Menu" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+  });
+
   it("overlay: tells the main process while the Quick Menu is open over the panel", async () => {
     render(<App />);
     await screen.findByRole("heading", { name: "Portal 2" });
