@@ -1,2 +1,43 @@
-// The typed window.atrium bridge is added with the first IPC channel.
-export {};
+import { contextBridge, ipcRenderer } from "electron";
+import type { AtriumApi, InputAction, SessionState } from "../shared/types";
+
+// Sandboxed preloads cannot require local files at runtime, so the channel
+// names are inlined here. Keep in sync with IPC in src/shared/types.ts.
+const CH = {
+  library: "library", launch: "launch", closeGame: "closeGame", steamState: "steamState",
+  connectSteam: "connectSteam", system: "system", setBrightness: "setBrightness", setVolume: "setVolume",
+  setMuted: "setMuted", setWifi: "setWifi", setBluetooth: "setBluetooth", setPowerProfile: "setPowerProfile",
+  power: "power", input: "input", session: "session",
+} as const;
+
+const api: AtriumApi = {
+  library: () => ipcRenderer.invoke(CH.library),
+  launch: (gameId) => ipcRenderer.invoke(CH.launch, gameId),
+  closeGame: () => ipcRenderer.invoke(CH.closeGame),
+  steamState: () => ipcRenderer.invoke(CH.steamState),
+  connectSteam: () => ipcRenderer.invoke(CH.connectSteam),
+  system: () => ipcRenderer.invoke(CH.system),
+  setBrightness: (v) => ipcRenderer.invoke(CH.setBrightness, v),
+  setVolume: (v) => ipcRenderer.invoke(CH.setVolume, v),
+  setMuted: (m) => ipcRenderer.invoke(CH.setMuted, m),
+  setWifi: (on) => ipcRenderer.invoke(CH.setWifi, on),
+  setBluetooth: (on) => ipcRenderer.invoke(CH.setBluetooth, on),
+  setPowerProfile: (p) => ipcRenderer.invoke(CH.setPowerProfile, p),
+  power: (action) => ipcRenderer.invoke(CH.power, action),
+  onInput: (cb) => {
+    const h = (_e: unknown, a: InputAction) => cb(a);
+    ipcRenderer.on(CH.input, h);
+    return () => { ipcRenderer.removeListener(CH.input, h); };
+  },
+  onSession: (cb) => {
+    const h = (_e: unknown, s: SessionState) => cb(s);
+    ipcRenderer.on(CH.session, h);
+    return () => { ipcRenderer.removeListener(CH.session, h); };
+  },
+};
+
+contextBridge.exposeInMainWorld("atrium", api);
+
+declare global {
+  interface Window { atrium: AtriumApi }
+}
