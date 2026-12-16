@@ -1,5 +1,7 @@
-import { describe, it, expect, vi } from "vitest";
-import { readFileSync } from "node:fs";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { wireServices, type WireDeps } from "../../src/main/wire";
 import { IPC, type Game } from "../../src/shared/types";
 
@@ -122,5 +124,55 @@ describe("wireServices", () => {
     await w.start();
     handlers[0]("ui_up", 1);
     expect(m.sent).toContainEqual(["input", "up"]);
+  });
+});
+
+describe("wireServices: Steam installed after the launcher started (fresh device)", () => {
+  const SIGNED_IN = '"users"\n{\n\t"76561198000000000"\n\t{\n\t\t"AccountName"\t"x"\n\t}\n}\n';
+  let home: string;
+  afterEach(() => { vi.useRealTimers(); if (home) rmSync(home, { recursive: true, force: true }); });
+
+  const signIn = () => {
+    mkdirSync(join(home, ".local/share/Steam/config"), { recursive: true });
+    writeFileSync(join(home, ".local/share/Steam/config/loginusers.vdf"), SIGNED_IN);
+  };
+  // `which steam` succeeds; gamescope lists window 5 whose class is steam.
+  const run = vi.fn(async (cmd: string, args: string[]) => {
+    if (cmd === "which") return { code: 0, stdout: "/usr/bin/steam\n", stderr: "" };
+    if (args.includes("GAMESCOPE_FOCUSABLE_WINDOWS")) return { code: 0, stdout: "GAMESCOPE_FOCUSABLE_WINDOWS(CARDINAL) = 5\n", stderr: "" };
+    if (args.includes("WM_CLASS")) return { code: 0, stdout: 'WM_CLASS(STRING) = "steamwebhelper", "steam"\n', stderr: "" };
+    return { code: 0, stdout: "", stderr: "" };
+  });
+
+  it("steamState and library see a Steam root created after start", async () => {
+    home = mkdtempSync(join(tmpdir(), "wire-home-"));
+    const readGames = vi.fn(async () => [game("620")]);
+    const m = mk({ homedir: home, exists: existsSync, readGames, run: run as never });
+    await wireServices(m.win, m.deps);
+    expect((await m.handlers.get("steamState")!({})).signedIn).toBe(false);
+    expect(await m.handlers.get("library")!({})).toEqual([]);
+    signIn();
+    expect((await m.handlers.get("steamState")!({})).signedIn).toBe(true);
+    expect(await m.handlers.get("library")!({})).toEqual([game("620")]);
+    expect(readGames).toHaveBeenCalledWith(join(home, ".local/share/Steam"));
+  });
+
+  it("connectSteam finishes when Steam is first installed and signed in during the poll", async () => {
+    home = mkdtempSync(join(tmpdir(), "wire-home-"));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const m = mk({ homedir: home, exists: existsSync, run: run as never });
+    await wireServices(m.win, m.deps);
+    let done = false;
+    const p = Promise.resolve(m.handlers.get("connectSteam")!({})).then(() => { done = true; });
+    // Real I/O (reading /proc and the home folder) runs between fake-timer steps.
+    // setInterval is not faked, so it gives a real pause.
+    const settle = () => new Promise<void>((r) => { const h = setInterval(() => { clearInterval(h); r(); }, 30); });
+    for (let i = 0; i < 5; i++) { await vi.advanceTimersByTimeAsync(2000); await settle(); }
+    expect(done).toBe(false);
+    signIn();
+    for (let i = 0; i < 5 && !done; i++) { await vi.advanceTimersByTimeAsync(2000); await settle(); }
+    await p;
+    expect(done).toBe(true);
+    expect(m.spawn).toHaveBeenCalledWith("steam", ["-silent"]);
   });
 });

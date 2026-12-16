@@ -18,7 +18,8 @@ export const spawnDetached: SpawnDetached = (cmd, args, env) => {
 };
 
 export interface SteamClientOptions {
-  steamRoot: string | null;
+  /** The Steam root, or a resolver called on every use (Steam may be installed after the launcher starts). */
+  steamRoot: string | null | (() => string | null);
   run: Runner;
   spawnDetached: SpawnDetached;
   procRoot?: string;
@@ -109,10 +110,16 @@ export class SteamClient {
     return (await this.opts.run("which", ["steam"])).code === 0;
   }
 
+  private root(): string | null {
+    const r = this.opts.steamRoot;
+    return typeof r === "function" ? r() : r;
+  }
+
   private async isSignedIn(): Promise<boolean> {
-    if (!this.opts.steamRoot) return false;
+    const root = this.root();
+    if (!root) return false;
     try {
-      const text = await fsp.readFile(join(this.opts.steamRoot, "config/loginusers.vdf"), "utf8");
+      const text = await fsp.readFile(join(root, "config/loginusers.vdf"), "utf8");
       const users = vdfGet(parseVdf(text), "users");
       return typeof users === "object" && Object.keys(users).length > 0;
     } catch {

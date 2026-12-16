@@ -235,6 +235,18 @@ describe("App", () => {
     await waitFor(() => expect(api.steamState).toHaveBeenCalledTimes(2));
   });
 
+  it("after Connect Steam resolves the library is read again", async () => {
+    fake([], { installed: true, signedIn: false, running: false });
+    render(<App />);
+    await waitFor(() => expect(focused()?.textContent).toBe("Connect Steam"));
+    const before = api.library.mock.calls.length;
+    api.library.mockResolvedValue(GAMES);
+    api.steamState.mockResolvedValue({ installed: true, signedIn: true, running: true });
+    press("accept");
+    await waitFor(() => expect(api.library.mock.calls.length).toBe(before + 1));
+    expect(await screen.findByRole("heading", { name: "Portal 2" })).toBeTruthy();
+  });
+
   it("Steam not installed: a message only", async () => {
     fake([], { installed: false, signedIn: false, running: false });
     render(<App />);

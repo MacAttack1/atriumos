@@ -113,7 +113,10 @@ export function App() {
   useEffect(() => { if (quickOpen) loadSystem(); }, [quickOpen, loadSystem]);
 
   const chooseAccent = (c: string) => { setAccent(c); saveAccent(c); applyAccent(c); };
-  const connect = () => { api.connectSteam().then(loadSteam, (e) => console.error("atrium: connectSteam failed", e)); };
+  // After sign-in, Steam's state and the library both change (on a fresh device the library appears now).
+  const connect = () => {
+    api.connectSteam().then(() => { loadSteam(); loadLibrary(); }, (e) => console.error("atrium: connectSteam failed", e));
+  };
   const play = (g: Game) => { void api.launch(g.id); };
   const switchTab = (t: Tab) => { focusUpdates.current = false; setPage(null); setTab(t); };
 

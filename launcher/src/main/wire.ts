@@ -45,7 +45,8 @@ export interface Wired {
 /** Builds every main-process service and registers all IPC handlers. */
 export async function wireServices(win: WindowLike, deps: WireDeps): Promise<Wired> {
   const gamescope = new Gamescope(deps.run, deps.display);
-  const steamRoot = findSteamRoot(deps.homedir, deps.exists);
+  // Resolved on every use: on a fresh device Steam's folder appears only during the first sign-in.
+  const steamRoot = () => findSteamRoot(deps.homedir, deps.exists);
   const steam = new SteamClient({ steamRoot, run: deps.run, spawnDetached: deps.spawnDetached });
   const system = new SystemControls(deps.run);
   const updates = new Updates(deps.run, deps.fetchJson ?? (async () => { throw new Error("no fetch"); }), deps.now ?? Date.now);
@@ -68,7 +69,8 @@ export async function wireServices(win: WindowLike, deps: WireDeps): Promise<Wir
 
   let lastLibrary: Game[] = [];
   const library = async (): Promise<Game[]> => {
-    lastLibrary = steamRoot ? await readGames(steamRoot) : [];
+    const root = steamRoot();
+    lastLibrary = root ? await readGames(root) : [];
     return lastLibrary;
   };
 
