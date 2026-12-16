@@ -43,6 +43,7 @@ function fake(games: Game[] = GAMES, steam: SteamState = { installed: true, sign
 const press = (...as: InputAction[]) => { for (const a of as) act(() => { inputCb!(a); }); };
 const session = (s: SessionState) => act(() => { sessionCb!(s); });
 const focused = () => document.querySelector("[data-focused='true']");
+const quickFocused = () => screen.getByRole("dialog", { name: "Quick Menu" }).querySelector("[data-focused='true']");
 
 beforeEach(() => { updateState = { kind: "upToDate", current: CUR, checkedAt: 1 }; changes = []; localStorage.clear(); initialSession = { kind: "home" }; fake(); });
 afterEach(() => cleanup());
@@ -161,6 +162,56 @@ describe("App", () => {
     expect(api.resume).toHaveBeenCalled();
     session({ kind: "home" });
     expect(screen.getByRole("tab", { name: "Library" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("Restart, Shut Down and Switch to Desktop ask first: A confirms, B cancels; Sleep is one press", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    press("quick");
+    await waitFor(() => expect(screen.getByTestId("slider-brightness").textContent).toContain("50"));
+    press("down", "down", "down", "down");
+    expect(quickFocused()?.textContent).toBe("Sleep");
+    press("right");
+    expect(quickFocused()?.textContent).toBe("Restart");
+    press("accept");
+    expect(api.power).not.toHaveBeenCalled();
+    expect(screen.getByRole("alertdialog", { name: "Restart?" })).toBeTruthy();
+    press("back");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Quick Menu" })).toBeTruthy();
+    expect(api.power).not.toHaveBeenCalled();
+    press("accept", "accept");
+    expect(api.power).toHaveBeenCalledWith("restart");
+    for (const [moves, id, title] of [[["down", "left"], "shutdown", "Shut down?"], [["down", "right"], "desktop", "Switch to Desktop?"]] as const) {
+      api.power.mockClear();
+      press(...moves);
+      press("accept");
+      expect(screen.getByRole("alertdialog", { name: title })).toBeTruthy();
+      expect(api.power).not.toHaveBeenCalled();
+      press("accept");
+      expect(api.power).toHaveBeenCalledWith(id);
+      press("up");
+    }
+    api.power.mockClear();
+    press("left");
+    expect(quickFocused()?.textContent).toBe("Sleep");
+    press("accept");
+    expect(api.power).toHaveBeenCalledWith("sleep");
+  });
+
+  it("over a running game the confirm warns about unsaved progress", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    session({ kind: "overlay", gameId: "steam:620" });
+    press("quick");
+    await waitFor(() => expect(screen.getByTestId("slider-brightness").textContent).toContain("50"));
+    press("down", "down", "down", "down", "down", "accept");
+    const dlg = screen.getByRole("alertdialog", { name: "Shut down?" });
+    expect(dlg.textContent).toContain("Unsaved game progress will be lost.");
+    press("back");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Quick Menu" })).toBeTruthy();
+    expect(api.power).not.toHaveBeenCalled();
   });
 
   it("overlay: Quick Menu opens over the panel and back returns to the panel", async () => {

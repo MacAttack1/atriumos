@@ -466,6 +466,19 @@ html:has(.app.is-overlay), html:has(.app.is-overlay) body { background: transpar
 .slider.is-muted .slider-fill { background: var(--dim); }
 .slider.is-disabled { opacity: 0.5; }
 
+.quick-confirm {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1.25rem;
+  border-radius: var(--radius-m);
+  background: var(--raised);
+  border: 1px solid var(--line);
+}
+.quick-confirm-title { font-size: 1.125rem; font-weight: 700; }
+.quick-confirm-warn { color: var(--text); }
+.quick-confirm-actions { display: flex; gap: 0.75rem; }
+.quick-confirm-hint { color: var(--muted); font-size: 0.875rem; }
+
 .quick-toggles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.75rem; }
 .tile {
   display: grid;

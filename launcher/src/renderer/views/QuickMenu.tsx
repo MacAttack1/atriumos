@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import type { AtriumApi, SystemStatus } from "../../shared/types";
 import { Focusable } from "../components/Focusable";
 import { Slider } from "../components/Slider";
@@ -15,6 +15,15 @@ const PROFILES: Array<{ id: Profile; label: string; icon: ReactNode }> = [
   { id: "performance", label: "Performance", icon: <RocketIcon /> },
 ];
 const STEP = 5;
+
+type PowerAction = "sleep" | "restart" | "shutdown" | "desktop";
+/** Power actions that end the session ask first; Sleep resumes where it left off, so it doesn't. */
+type Confirmable = Exclude<PowerAction, "sleep">;
+const CONFIRM: Record<Confirmable, { title: string; action: string }> = {
+  restart: { title: "Restart?", action: "Restart" },
+  shutdown: { title: "Shut down?", action: "Shut Down" },
+  desktop: { title: "Switch to Desktop?", action: "Switch to Desktop" },
+};
 const clamp100 = (v: number) => Math.min(100, Math.max(0, v));
 
 interface Props {
@@ -23,10 +32,25 @@ interface Props {
   status: SystemStatus | null;
   /** Optimistic local update after a control changes. */
   onStatus: (patch: Partial<SystemStatus>) => void;
+  /** Open over a running game: confirmations warn that unsaved progress is lost. */
+  inGame?: boolean;
 }
 
-export function QuickMenu({ input, api, status, onStatus }: Props) {
+export function QuickMenu({ input, api, status, onStatus, inGame = false }: Props) {
   const s = status;
+  // Mirrored in a ref so a second press in the same frame sees the confirmation.
+  const [confirm, setConfirmState] = useState<Confirmable | null>(null);
+  const confirmRef = useRef<Confirmable | null>(null);
+  const setConfirm = (c: Confirmable | null) => { confirmRef.current = c; setConfirmState(c); };
+  const doPower = (id: PowerAction) => {
+    if (id === "sleep") void api.power("sleep");
+    else setConfirm(id);
+  };
+  const confirmed = () => {
+    const c = confirmRef.current;
+    setConfirm(null);
+    if (c) void api.power(c);
+  };
   const nudge = (key: "brightness" | "volume", d: number) => {
     const old = s?.[key];
     if (old === null || old === undefined) return;
@@ -43,7 +67,7 @@ export function QuickMenu({ input, api, status, onStatus }: Props) {
   const profiles: FocusItem[] = s?.powerProfile ? PROFILES.map((p) => ({
     id: `profile:${p.id}`, onAccept: () => { onStatus({ powerProfile: p.id }); void api.setPowerProfile(p.id); },
   })) : [];
-  const power = (id: "sleep" | "restart" | "shutdown" | "desktop") => ({ id: `power:${id}`, onAccept: () => void api.power(id) });
+  const power = (id: PowerAction) => ({ id: `power:${id}`, onAccept: () => doPower(id) });
 
   const rows: FocusItem[][] = [
     [{ id: "brightness", onLeft: () => nudge("brightness", -STEP), onRight: () => nudge("brightness", STEP) }],
@@ -54,7 +78,13 @@ export function QuickMenu({ input, api, status, onStatus }: Props) {
     [power("shutdown"), power("desktop")],
   ];
   const grid = useFocusGrid(rows);
-  bind(input, grid.handle);
+  // While a confirmation is up it takes every action: A confirms, B cancels.
+  bind(input, (a) => {
+    if (!confirmRef.current) return grid.handle(a);
+    if (a === "accept") confirmed();
+    else if (a === "back") setConfirm(null);
+    return true;
+  });
   const f = (id: string) => grid.focusedId === id;
 
   return (
@@ -95,11 +125,22 @@ export function QuickMenu({ input, api, status, onStatus }: Props) {
           </div>
         )}
         <div className="quick-power">
-          <Focusable focused={f("power:sleep")} onAccept={() => void api.power("sleep")} className="row-btn"><MoonIcon /><span>Sleep</span></Focusable>
-          <Focusable focused={f("power:restart")} onAccept={() => void api.power("restart")} className="row-btn"><RestartIcon /><span>Restart</span></Focusable>
-          <Focusable focused={f("power:shutdown")} onAccept={() => void api.power("shutdown")} className="row-btn"><PowerIcon /><span>Shut Down</span></Focusable>
-          <Focusable focused={f("power:desktop")} onAccept={() => void api.power("desktop")} className="row-btn"><DesktopIcon /><span>Switch to Desktop</span></Focusable>
+          <Focusable focused={f("power:sleep")} onAccept={() => doPower("sleep")} className="row-btn"><MoonIcon /><span>Sleep</span></Focusable>
+          <Focusable focused={f("power:restart")} onAccept={() => doPower("restart")} className="row-btn"><RestartIcon /><span>Restart</span></Focusable>
+          <Focusable focused={f("power:shutdown")} onAccept={() => doPower("shutdown")} className="row-btn"><PowerIcon /><span>Shut Down</span></Focusable>
+          <Focusable focused={f("power:desktop")} onAccept={() => doPower("desktop")} className="row-btn"><DesktopIcon /><span>Switch to Desktop</span></Focusable>
         </div>
+        {confirm && (
+          <div className="quick-confirm" role="alertdialog" aria-label={CONFIRM[confirm].title}>
+            <h3 className="quick-confirm-title">{CONFIRM[confirm].title}</h3>
+            {inGame && <p className="quick-confirm-warn">Unsaved game progress will be lost.</p>}
+            <div className="quick-confirm-actions">
+              <Focusable focused onAccept={confirmed} className="btn btn-primary">{CONFIRM[confirm].action}</Focusable>
+              <Focusable focused={false} onAccept={() => setConfirm(null)} className="btn">Cancel</Focusable>
+            </div>
+            <p className="quick-confirm-hint">A to confirm · B to cancel</p>
+          </div>
+        )}
       </aside>
     </div>
   );

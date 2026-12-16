@@ -129,8 +129,9 @@ export function App() {
     if (kind === "overlay") {
       // The main process owns home/back here and returns to the game itself.
       if (quickOpen) {
+        if (a === "home") return;
+        if (quickSlot.current?.(a)) return; // e.g. back cancels a power confirmation
         if (a === "back" || a === "quick") setQuickOpen(false);
-        else if (a !== "home") quickSlot.current?.(a);
         return;
       }
       if (a === "quick") { setQuickOpen(true); return; }
@@ -142,8 +143,8 @@ export function App() {
     if (a === "quick") { setQuickOpen((o) => !o); return; }
     if (a === "home") { setQuickOpen(false); switchTab("Home"); return; }
     if (quickOpen) {
+      if (quickSlot.current?.(a)) return; // e.g. back cancels a power confirmation
       if (a === "back") setQuickOpen(false);
-      else quickSlot.current?.(a);
       return;
     }
     if (a === "tabPrev" || a === "tabNext") {
@@ -161,7 +162,8 @@ export function App() {
 
   const byId = (id: string) => games?.find((g) => g.id === id);
   const quick = quickOpen && (
-    <QuickMenu input={quickSlot} api={api} status={status} onStatus={(p) => setStatus((s) => (s ? { ...s, ...p } : s))} />
+    <QuickMenu input={quickSlot} api={api} status={status} inGame={session.kind === "overlay"}
+      onStatus={(p) => setStatus((s) => (s ? { ...s, ...p } : s))} />
   );
 
   if (session.kind === "inGame") return <div className="app is-ingame" />;
