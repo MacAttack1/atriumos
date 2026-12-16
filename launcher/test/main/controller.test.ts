@@ -190,6 +190,47 @@ describe("SessionController", () => {
     expect(s.input.setMode).toHaveBeenLastCalledWith("all");
   });
 
+  it("a game window that appears after the 90 s timeout is adopted (I4)", async () => {
+    const s = setup();
+    await s.c.launch(game);
+    s.advance(90_000); await s.c.tick();
+    expect(s.c.state).toEqual({ kind: "home" });
+    s.advance(60_000); await s.c.tick();
+    expect(s.c.state).toEqual({ kind: "home" });
+    s.input.setMode.mockClear(); s.gamescope.focusApp.mockClear(); s.gamescope.showOverlay.mockClear();
+    s.setApps([620]);
+    s.advance(120_000); await s.c.tick();
+    expect(s.c.state).toEqual({ kind: "inGame", gameId: "steam:620" });
+    expect(s.input.setMode).toHaveBeenLastCalledWith("pass");
+    expect(s.gamescope.showOverlay).toHaveBeenLastCalledWith(42, false);
+    expect(s.gamescope.focusApp).toHaveBeenCalledWith(620);
+    // From here it is a normal session: Home opens the overlay, Close game works.
+    await s.c.onInput("home");
+    expect(s.c.state.kind).toBe("overlay");
+    await s.c.closeGame();
+    expect(s.steam.closeGame).toHaveBeenCalledWith("620");
+    expect(s.c.state).toEqual({ kind: "home" });
+  });
+
+  it("the late-window watch ends after 10 minutes and on a new launch", async () => {
+    const s = setup();
+    await s.c.launch(game);
+    s.advance(90_000); await s.c.tick();
+    s.advance(10 * 60_000 + 1); await s.c.tick();
+    s.setApps([620]); await s.c.tick();
+    expect(s.c.state).toEqual({ kind: "home" });
+
+    const t = setup();
+    await t.c.launch(game);
+    t.advance(90_000); await t.c.tick();
+    await t.c.launch({ ...game, appId: "7", id: "steam:7" });
+    t.advance(90_000); await t.c.tick(); // game 7 times out too: now 7 is watched, not 620
+    t.setApps([620]); await t.c.tick();
+    expect(t.c.state).toEqual({ kind: "home" });
+    t.setApps([7]); await t.c.tick();
+    expect(t.c.state).toEqual({ kind: "inGame", gameId: "steam:7" });
+  });
+
   it("works with no InputPlumber", async () => {
     const s = setup(false); s.setApps([620]);
     await s.c.launch(game); await s.c.tick();

@@ -18,6 +18,8 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** Successful polls in a row without the game's window before a running session ends. */
 const ABSENT_POLLS_TO_END = 3;
+/** After a launch times out, how long its window is still looked for (first-run shader caches, Proton set-up). */
+const LATE_WINDOW_MS = 10 * 60_000;
 
 /** State machine: home | launching | inGame | overlay. */
 export class SessionController {
@@ -27,6 +29,8 @@ export class SessionController {
   private appId: string | null = null;
   private connecting = false;
   private ticking = false;
+  /** A launch that timed out: if its window appears within the watch, the session adopts it. */
+  private late: { appId: string; gameId: string; until: number } | null = null;
   private absentPolls = 0; // successful polls in a row where the running game's window was missing
   private modal = false; // a renderer modal (Quick Menu) is open over the overlay panel
   private token = 0; // bumped on every launch/reset; stale async steps bail out
@@ -65,6 +69,7 @@ export class SessionController {
     if (this.state.kind !== "home") return;
     const tok = ++this.token;
     this.appId = game.appId;
+    this.late = null;
     this.set({ kind: "launching", gameId: game.id, since: this.d.now() });
     this.d.steam.launch(game.appId);
     await this.effects(tok, [
@@ -125,14 +130,19 @@ export class SessionController {
       const s = this.state;
       const appId = this.appId;
       const tok = this.token;
-      if (s.kind === "home" || appId === null) return;
+      if (s.kind === "home") { await this.watchLate(); return; }
+      if (appId === null) return;
       const apps = await this.d.gamescope.focusableApps();
       if (tok !== this.token || this.state !== s) return; // session changed during the poll
       // null: the read failed or timed out, which says nothing about the game. It neither counts nor clears.
       const present = apps === null ? null : apps.includes(Number(appId));
       if (s.kind === "launching") {
         if (present) { this.absentPolls = 0; this.set({ kind: "inGame", gameId: s.gameId }); }
-        else if (this.d.now() - s.since >= this.launchTimeoutMs) await this.reset();
+        else if (this.d.now() - s.since >= this.launchTimeoutMs) {
+          // Home shows now, but the game may still be starting: keep looking for its window.
+          this.late = { appId, gameId: s.gameId, until: this.d.now() + LATE_WINDOW_MS };
+          await this.reset();
+        }
       } else if (present === true) {
         this.absentPolls = 0;
       } else if (present === false && ++this.absentPolls >= ABSENT_POLLS_TO_END) {
@@ -141,6 +151,27 @@ export class SessionController {
     } finally {
       this.ticking = false;
     }
+  }
+
+  /** At home: adopts the window of a launch that timed out, if it appears within the watch. */
+  private async watchLate(): Promise<void> {
+    const late = this.late;
+    if (!late || this.connecting) return;
+    if (this.d.now() > late.until) { this.late = null; return; }
+    const tok = this.token;
+    const apps = await this.d.gamescope.focusableApps();
+    if (tok !== this.token || this.state.kind !== "home" || this.late !== late) return;
+    if (!apps?.includes(Number(late.appId))) return;
+    this.late = null;
+    const t = ++this.token;
+    this.appId = late.appId;
+    this.absentPolls = 0;
+    this.set({ kind: "inGame", gameId: late.gameId });
+    await this.effects(t, [
+      () => this.d.input?.setMode("pass"),
+      () => this.d.gamescope.showOverlay(this.d.windowId, false),
+      () => this.d.gamescope.focusApp(Number(late.appId)),
+    ]);
   }
 
   async closeGame(): Promise<void> {
