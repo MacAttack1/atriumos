@@ -10,6 +10,19 @@ starts="$state_dir/session-starts"
 mkdir -p "$state_dir"
 
 now=$(date +%s)
+
+# Repeated hangs (killed by the watchdog) fall back to Desktop too. A hung
+# gamescope outlives the 60 s crash window, so hangs are counted separately
+# (10 minute window) and are never cleared by the stable-session timer.
+hangs="$state_dir/hangs"
+recent_hangs=$(grep -E '^[0-9]+$' "$hangs" 2>/dev/null | awk -v now="$now" 'now - $1 <= 600' | wc -l)
+if (( recent_hangs >= 2 )); then
+  : > "$hangs"
+  : > "$starts"
+  atrium-session-select desktop
+  exec "${ATRIUM_DESKTOP_FALLBACK:-/usr/bin/startplasma-wayland}"
+fi
+
 { grep -E '^[0-9]+$' "$starts" 2>/dev/null || true; echo "$now"; } | tail -n 3 > "$starts.tmp"
 mv -f "$starts.tmp" "$starts"
 

@@ -18,6 +18,11 @@ while :; do
   elif (( seen_ok )); then
     failures=$((failures + 1))
     if (( failures >= 3 )); then
+      # Record the hang so the session can fall back to Desktop if it repeats.
+      state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/atrium"
+      mkdir -p "$state_dir"
+      { grep -E '^[0-9]+$' "$state_dir/hangs" 2>/dev/null || true; date +%s; } | tail -n 3 > "$state_dir/hangs.tmp"
+      mv -f "$state_dir/hangs.tmp" "$state_dir/hangs"
       kill -KILL "$pid" 2>/dev/null
       exit 0
     fi

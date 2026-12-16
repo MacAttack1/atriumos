@@ -45,3 +45,15 @@ teardown() {
     run timeout 5 "$WATCHDOG" "$TARGET"
   [ "$status" -eq 0 ]
 }
+
+@test "records a hang timestamp when it kills, keeping at most 3" {
+  export HOME="$BATS_TEST_TMPDIR/home"
+  mkdir -p "$HOME/.local/state/atrium"
+  printf '1\n2\n3\n' > "$HOME/.local/state/atrium/hangs"
+  XDG_STATE_HOME="" ATRIUM_XPROP="$BATS_TEST_TMPDIR/bin/xprop" ATRIUM_WATCHDOG_INTERVAL=0.2 ATRIUM_WATCHDOG_TIMEOUT=0.2 \
+    run timeout 15 "$WATCHDOG" "$TARGET"
+  [ "$status" -eq 0 ]
+  [ "$(wc -l < "$HOME/.local/state/atrium/hangs")" -eq 3 ]
+  last=$(tail -n 1 "$HOME/.local/state/atrium/hangs")
+  [ $(( $(date +%s) - last )) -lt 30 ]
+}

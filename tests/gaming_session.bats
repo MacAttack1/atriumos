@@ -111,3 +111,46 @@ seed_starts() {  # seed_starts SECONDS_AGO...
   sleep 0.5
   [[ $(cat "$BATS_TEST_TMPDIR/watchdog.args") =~ ^[0-9]+$ ]]
 }
+
+seed_hangs() {  # seed_hangs SECONDS_AGO...
+  mkdir -p "$(dirname "$HANGS")"
+  : > "$HANGS"
+  local now; now=$(date +%s)
+  for ago in "$@"; do echo $((now - ago)) >> "$HANGS"; done
+}
+
+@test "two recent hangs fall back to desktop and clear hangs and starts" {
+  HANGS="$HOME/.local/state/atrium/hangs"
+  seed_starts 5
+  seed_hangs 300 100
+  run "$SESSION"
+  [ "$(cat "$BATS_TEST_TMPDIR/select.args")" = "desktop" ]
+  [ ! -e "$BATS_TEST_TMPDIR/gamescope.args" ]
+  [ ! -s "$HANGS" ]
+  [ ! -s "$STARTS" ]
+}
+
+@test "one recent hang does not fall back" {
+  HANGS="$HOME/.local/state/atrium/hangs"
+  seed_hangs 100
+  run "$SESSION"
+  [ -e "$BATS_TEST_TMPDIR/gamescope.args" ]
+  [ ! -e "$BATS_TEST_TMPDIR/select.args" ]
+}
+
+@test "two old hangs do not fall back" {
+  HANGS="$HOME/.local/state/atrium/hangs"
+  seed_hangs 900 700
+  run "$SESSION"
+  [ -e "$BATS_TEST_TMPDIR/gamescope.args" ]
+  [ ! -e "$BATS_TEST_TMPDIR/select.args" ]
+}
+
+@test "the stable-session timer leaves hangs untouched" {
+  HANGS="$HOME/.local/state/atrium/hangs"
+  printf '#!/usr/bin/env bash\nsleep 3\n' > "$BATS_TEST_TMPDIR/bin/fake-gamescope"
+  chmod +x "$BATS_TEST_TMPDIR/bin/fake-gamescope"
+  seed_hangs 100
+  ATRIUM_STABLE_SECS=1 run "$SESSION"
+  [ "$(wc -l < "$HANGS")" -eq 1 ]
+}
