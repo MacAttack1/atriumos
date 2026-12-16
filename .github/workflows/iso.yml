@@ -1,8 +1,14 @@
 name: iso
 on:
   workflow_dispatch:
-  push:
-    tags: ["v*"]
+    inputs:
+      tag:
+        description: "Image tag to make ISOs from (latest, or a release like v0.1.0)"
+        default: latest
+  # A release tag first builds its images (build workflow); then the ISOs are made from them.
+  workflow_run:
+    workflows: [build]
+    types: [completed]
 
 permissions:
   contents: read
@@ -10,13 +16,22 @@ permissions:
 
 jobs:
   iso:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: ubuntu-24.04
+    env:
+      IMAGE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.workflow_run.head_branch }}
     strategy:
       fail-fast: false
       matrix:
         name: [atriumos, atriumos-nvidia]
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
@@ -24,10 +39,13 @@ jobs:
       - name: Build live environment
         run: |
           owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          image=ghcr.io/$owner/${{ matrix.name }}:latest
+          # The live USB is the requested release; what it installs always tracks :latest,
+          # so installed systems keep getting updates.
+          image=ghcr.io/$owner/${{ matrix.name }}:$IMAGE_TAG
           echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
           sudo podman build --cap-add sys_admin --security-opt label=disable \
-            --build-arg BASE="$image" --build-arg IMAGE_REF="$image" \
+            --build-arg BASE="$image" \
+            --build-arg IMAGE_REF="ghcr.io/$owner/${{ matrix.name }}:latest" \
             -f iso/Containerfile.live -t localhost/${{ matrix.name }}-live:latest iso
       - name: Prepare output folder
         run: mkdir -p output
@@ -39,7 +57,8 @@ jobs:
           iso-dest: ${{ github.workspace }}/output/${{ matrix.name }}.iso
       - name: Name and check ISO
         run: |
-          stamp=$(date -u +%Y%m%d)
+          stamp=$IMAGE_TAG
+          [[ $stamp == latest ]] && stamp=$(date -u +%Y%m%d)
           mv "${{ steps.iso.outputs.iso-dest }}" "output/${{ matrix.name }}-$stamp.iso"
           (cd output && sha256sum ./*.iso | tee "${{ matrix.name }}-$stamp.iso-CHECKSUM")
           ls -lh output

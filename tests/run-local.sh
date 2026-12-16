@@ -14,7 +14,7 @@ fi
 
 if [[ -d tests/placeholder ]]; then
   echo "== pytest"
-  python3 -m pytest -q tests/placeholder
+  PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q -p no:cacheprovider tests/placeholder
 fi
 
 mapfile -t desktops < <(find system_files -name '*.desktop' -type f)

@@ -5,6 +5,7 @@ HELPER="$BATS_TEST_DIRNAME/../system_files/usr/libexec/atrium/session-select-roo
 setup() {
   export ATRIUM_SDDM_CONF_DIR="$BATS_TEST_TMPDIR/sddm.conf.d"
   export ATRIUM_NO_RESTART=1
+  export ATRIUM_LOCK_FILE="$BATS_TEST_TMPDIR/default.lock"
   CONF="$ATRIUM_SDDM_CONF_DIR/zz-atrium-autologin.conf"
 }
 
@@ -55,4 +56,20 @@ setup() {
   "$HELPER" gaming deck
   [ "$(cat "$CONF")" = "$first" ]
   [ "$(find "$ATRIUM_SDDM_CONF_DIR" -type f | wc -l)" -eq 1 ]
+}
+
+@test "unknown pkexec caller uid exits 2" {
+  PKEXEC_UID=987654 run "$HELPER" gaming deck
+  [ "$status" -eq 2 ]
+  [ ! -e "$CONF" ]
+}
+
+@test "a second switch while one is running is ignored" {
+  export ATRIUM_LOCK_FILE="$BATS_TEST_TMPDIR/switch.lock"
+  exec 9>"$ATRIUM_LOCK_FILE"
+  flock 9
+  run timeout 5 "$HELPER" desktop deck
+  exec 9>&-
+  [ "$status" -eq 0 ]
+  [ ! -e "$CONF" ]
 }

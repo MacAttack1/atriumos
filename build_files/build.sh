@@ -19,7 +19,7 @@ if [[ $inputplumber_installed != 1 ]]; then
   echo "InputPlumber is not available for this Fedora release from any known source" >&2
   exit 1
 fi
-dnf5 install -y gamescope python3-pygame
+dnf5 install -y gamescope python3-pygame kdialog
 
 systemctl enable inputplumber.service
 

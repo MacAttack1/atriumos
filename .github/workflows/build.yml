@@ -2,6 +2,7 @@ name: build
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   schedule:
     - cron: "17 9 * * *"
@@ -65,13 +66,17 @@ jobs:
       - name: Smoke test
         run: tests/smoke.sh localhost/${{ matrix.name }}:test
       - name: Push to GHCR
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
           owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           dest=ghcr.io/$owner/${{ matrix.name }}
-          stamp=$(date -u +%Y%m%d)
-          for tag in latest "$stamp"; do
+          if [[ "${{ github.ref_type }}" == tag ]]; then
+            tags=("${{ github.ref_name }}")
+          else
+            tags=(latest "$(date -u +%Y%m%d)")
+          fi
+          for tag in "${tags[@]}"; do
             podman tag localhost/${{ matrix.name }}:test "$dest:$tag"
             podman push "$dest:$tag"
           done
