@@ -11,7 +11,7 @@ setup() {
   # Fake gamescope: record its arguments.
   cat > "$BATS_TEST_TMPDIR/bin/fake-gamescope" <<EOF
 #!/usr/bin/env bash
-echo "\$@" > "$BATS_TEST_TMPDIR/gamescope.args"
+printf "%s\\n" "\$*" > "$BATS_TEST_TMPDIR/gamescope.args"
 EOF
   # Fake session switcher on PATH: record its arguments.
   cat > "$BATS_TEST_TMPDIR/bin/atrium-session-select" <<EOF
@@ -22,6 +22,13 @@ EOF
   export ATRIUM_GAMESCOPE="$BATS_TEST_TMPDIR/bin/fake-gamescope"
   export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   export ATRIUM_DESKTOP_FALLBACK=/bin/true
+  # Harmless fake watchdog so tests never spawn the real one.
+  cat > "$BATS_TEST_TMPDIR/bin/fake-watchdog" <<EOF
+#!/usr/bin/env bash
+echo "\$@" > "$BATS_TEST_TMPDIR/watchdog.args"
+EOF
+  chmod +x "$BATS_TEST_TMPDIR/bin/fake-watchdog"
+  export ATRIUM_WATCHDOG="$BATS_TEST_TMPDIR/bin/fake-watchdog"
 }
 
 seed_starts() {  # seed_starts SECONDS_AGO...
@@ -92,4 +99,15 @@ seed_starts() {  # seed_starts SECONDS_AGO...
   ATRIUM_STABLE_SECS=1 run "$SESSION"
   sleep 2
   [ "$(wc -l < "$STARTS")" -eq 2 ]
+}
+
+@test "gamescope gets -e and the hide-cursor delay" {
+  run "$SESSION"
+  grep -q -- '^-e --hide-cursor-delay 3000 -- ' "$BATS_TEST_TMPDIR/gamescope.args"
+}
+
+@test "the watchdog is started with the session pid" {
+  run "$SESSION"
+  sleep 0.5
+  [[ $(cat "$BATS_TEST_TMPDIR/watchdog.args") =~ ^[0-9]+$ ]]
 }

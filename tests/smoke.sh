@@ -62,6 +62,8 @@ check "polkit lets the active user switch" grep -q "<allow_active>yes</allow_act
 # --- Task 4: gaming session -----------------------------------------------------
 check "gaming session file" test -f "$(r /usr/share/wayland-sessions/atrium-gaming.desktop)"
 check "gaming session script executable" test -x "$(r /usr/bin/atrium-gaming-session)"
+check "gamescope-watchdog executable" test -x "$(r /usr/libexec/atrium/gamescope-watchdog)"
+check "gaming session passes -e to gamescope" grep -q -- '-e --hide-cursor-delay 3000 --' "$(r /usr/bin/atrium-gaming-session)"
 check "autologin-init executable" test -x "$(r /usr/libexec/atrium/autologin-init)"
 check "autologin-init unit" test -f "$(r /usr/lib/systemd/system/atrium-autologin-init.service)"
 if in_image; then

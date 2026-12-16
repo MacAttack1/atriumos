@@ -30,4 +30,8 @@ fi
 session_pid=$$
 ( sleep "${ATRIUM_STABLE_SECS:-60}"; kill -0 "$session_pid" 2>/dev/null && : > "$starts" ) >/dev/null 2>&1 &
 
-exec "${ATRIUM_GAMESCOPE:-gamescope}" --hide-cursor-delay 3000 -- "${ATRIUM_LAUNCHER:-/usr/bin/atrium-launcher}"
+# Hang watchdog: also watches this PID, which becomes gamescope's after exec.
+"${ATRIUM_WATCHDOG:-/usr/libexec/atrium/gamescope-watchdog}" "$session_pid" >/dev/null 2>&1 &
+
+# -e enables gamescope's Steam integration (overlay and base-layer properties).
+exec "${ATRIUM_GAMESCOPE:-gamescope}" -e --hide-cursor-delay 3000 -- "${ATRIUM_LAUNCHER:-/usr/bin/atrium-launcher}"

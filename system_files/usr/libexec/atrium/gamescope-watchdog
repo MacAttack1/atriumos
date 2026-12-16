@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Kill a frozen gamescope so the session's crash fallback can take over.
+# Usage: gamescope-watchdog PID
+# Polls gamescope's X root property; after the first success, 3 consecutive
+# failures (or hangs) SIGKILL PID. Never kills before the first success.
+set -uo pipefail
+
+pid="${1:?usage: gamescope-watchdog PID}"
+seen_ok=0
+failures=0
+
+while :; do
+  kill -0 "$pid" 2>/dev/null || exit 0
+  if timeout "${ATRIUM_WATCHDOG_TIMEOUT:-5}" "${ATRIUM_XPROP:-xprop}" \
+      -display "${ATRIUM_DISPLAY:-:0}" -root GAMESCOPE_FOCUSED_APP >/dev/null 2>&1; then
+    seen_ok=1
+    failures=0
+  elif (( seen_ok )); then
+    failures=$((failures + 1))
+    if (( failures >= 3 )); then
+      kill -KILL "$pid" 2>/dev/null
+      exit 0
+    fi
+  fi
+  sleep "${ATRIUM_WATCHDOG_INTERVAL:-5}"
+done
