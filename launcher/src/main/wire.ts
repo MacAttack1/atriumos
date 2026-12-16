@@ -92,16 +92,20 @@ export async function wireServices(win: WindowLike, deps: WireDeps): Promise<Wir
   return {
     controller,
     async start() {
-      await gamescope.init(windowId);
-      await input?.setMode("all");
-      if (input) {
+      const step = async (name: string, fn: () => Promise<unknown> | unknown) => {
+        try { await fn(); } catch (e) { console.error(`atrium: start step "${name}" failed`, e); }
+      };
+      await step("gamescope.init", () => gamescope.init(windowId));
+      await step("input.setMode", () => input?.setMode("all"));
+      await step("input.onAction", async () => {
+        if (!input) return;
         unsubscribe = await input.onAction((a: InputAction) => {
-          void controller.onInput(a);
+          void controller.onInput(a).catch((e) => console.error("atrium: input handling failed", e));
           win.webContents.send(IPC.input, a);
         });
-      }
-      void steam.startHidden();
-      timer = setIv(() => { void controller.tick(); }, controller.pollMs);
+      });
+      await step("steam.startHidden", () => steam.startHidden());
+      timer = setIv(() => { void controller.tick().catch((e) => console.error("atrium: tick failed", e)); }, controller.pollMs);
     },
     stop() {
       if (timer !== null) clearIv(timer);

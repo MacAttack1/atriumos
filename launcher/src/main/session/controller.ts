@@ -24,6 +24,7 @@ export class SessionController {
   private appId: string | null = null;
   private connecting = false;
   private ticking = false;
+  private token = 0; // bumped on every launch/reset; stale async steps bail out
 
   constructor(private readonly d: ControllerDeps) {
     this.pollMs = d.pollMs ?? 1000;
@@ -37,19 +38,24 @@ export class SessionController {
 
   async launch(game: Game): Promise<void> {
     if (this.state.kind !== "home") return;
+    const tok = ++this.token;
     this.appId = game.appId;
     this.set({ kind: "launching", gameId: game.id, since: this.d.now() });
     this.d.steam.launch(game.appId);
     await this.d.input?.setMode("pass");
+    if (tok !== this.token) return;
     await this.d.gamescope.showOverlay(this.d.windowId, false);
+    if (tok !== this.token) return;
     await this.d.gamescope.focusApp(Number(game.appId));
   }
 
   async onInput(a: InputAction): Promise<void> {
     const s = this.state;
     if (s.kind === "inGame" && a === "home") {
+      const tok = this.token;
       this.set({ kind: "overlay", gameId: s.gameId });
       await this.d.input?.setMode("all");
+      if (tok !== this.token) return;
       await this.d.gamescope.showOverlay(this.d.windowId, true);
     } else if (s.kind === "overlay" && (a === "home" || a === "back")) {
       await this.resume();
@@ -60,8 +66,10 @@ export class SessionController {
   async resume(): Promise<void> {
     const s = this.state;
     if (s.kind !== "overlay") return;
+    const tok = this.token;
     this.set({ kind: "inGame", gameId: s.gameId });
     await this.d.input?.setMode("pass");
+    if (tok !== this.token) return;
     await this.d.gamescope.showOverlay(this.d.windowId, false);
   }
 
@@ -70,9 +78,12 @@ export class SessionController {
     this.ticking = true;
     try {
       const s = this.state;
-      if (s.kind === "home" || this.appId === null) return;
+      const appId = this.appId;
+      const tok = this.token;
+      if (s.kind === "home" || appId === null) return;
       const apps = await this.d.gamescope.focusableApps();
-      const present = apps.includes(Number(this.appId));
+      if (tok !== this.token || this.state !== s) return; // session changed during the poll
+      const present = apps.includes(Number(appId));
       if (s.kind === "launching") {
         if (present) this.set({ kind: "inGame", gameId: s.gameId });
         else if (this.d.now() - s.since >= this.launchTimeoutMs) await this.reset();
@@ -85,25 +96,34 @@ export class SessionController {
   }
 
   async closeGame(): Promise<void> {
-    if (this.appId !== null && this.state.kind !== "home") {
-      await this.d.steam.closeGame(this.appId);
-      await this.reset();
+    const appId = this.appId;
+    if (appId === null || this.state.kind === "home") return;
+    const tok = this.token;
+    try {
+      await this.d.steam.closeGame(appId);
+    } finally {
+      if (tok === this.token) await this.reset();
     }
   }
 
   private async reset(): Promise<void> {
+    this.token++;
+    const tok = this.token;
     this.appId = null;
     this.set({ kind: "home" });
     await this.d.gamescope.focusLauncher();
+    if (tok !== this.token) return;
     await this.d.gamescope.showOverlay(this.d.windowId, false);
+    if (tok !== this.token) return;
     await this.d.input?.setMode("all");
   }
 
-  /** Shows Steam's sign-in above the launcher, then restores the launcher. */
+  /** Shows Steam's sign-in above the launcher, then always restores the launcher. Home only. */
   async connectSteam(): Promise<void> {
-    if (this.connecting) return;
+    if (this.connecting || this.state.kind !== "home") return;
     this.connecting = true;
     const { gamescope, steam } = this.d;
+    let signedIn = false;
     try {
       steam.connect();
       let found = false;
@@ -114,18 +134,20 @@ export class SessionController {
           found = true;
         } else await sleep(1000);
       }
-      let signedIn = false;
       if (found) {
         for (let t = 0; t < 600_000 && !signedIn; t += 2000) {
           signedIn = (await steam.state()).signedIn;
           if (!signedIn) await sleep(2000);
         }
       }
-      await gamescope.clearFocusWindow();
-      await gamescope.focusLauncher();
-      if (signedIn) await steam.startHidden();
     } finally {
       this.connecting = false;
+      try { await gamescope.clearFocusWindow(); } catch (e) { console.error("clearFocusWindow failed", e); }
+      // Do not steal focus from a game started while sign-in was open.
+      if (this.state.kind === "home") {
+        try { await gamescope.focusLauncher(); } catch (e) { console.error("focusLauncher failed", e); }
+      }
     }
+    if (signedIn) await steam.startHidden();
   }
 }

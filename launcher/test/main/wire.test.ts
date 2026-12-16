@@ -63,6 +63,16 @@ describe("wireServices", () => {
     w.stop(); expect(m.deps.clearInterval).toHaveBeenCalled();
   });
 
+  it("a failing start step is logged and polling still starts", async () => {
+    const m = mk({ run: vi.fn(async () => { throw new Error("boom"); }) as never });
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const w = await wireServices(m.win, m.deps);
+    await w.start();
+    expect(err).toHaveBeenCalled();
+    expect(m.deps.setInterval).toHaveBeenCalledWith(expect.any(Function), 1000);
+    err.mockRestore();
+  });
+
   it("forwards InputPlumber actions to the controller and the renderer", async () => {
     const handlers: Array<(e: string, v: number) => void> = [];
     const iface = { on: (_s: string, cb: any) => handlers.push(cb) };

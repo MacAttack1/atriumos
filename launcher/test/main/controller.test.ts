@@ -145,6 +145,56 @@ describe("SessionController", () => {
   });
 });
 
+describe("SessionController stale async steps", () => {
+  const deferred = <T,>() => { let res!: (v: T) => void; const p = new Promise<T>((r) => { res = r; }); return { p, res }; };
+
+  it("closeGame during an in-flight tick does not leave a phantom inGame", async () => {
+    const s = setup(); s.setApps([620]);
+    await s.c.launch(game);
+    const d = deferred<number[]>();
+    s.gamescope.focusableApps.mockImplementationOnce(() => d.p);
+    const tick = s.c.tick();
+    await s.c.closeGame();
+    d.res([620]); await tick;
+    expect(s.c.state).toEqual({ kind: "home" });
+    await s.c.launch({ ...game, appId: "7", id: "steam:7" });
+    expect(s.steam.launch).toHaveBeenLastCalledWith("7");
+  });
+
+  it("a new launch during closeGame's grace period is not wiped", async () => {
+    const s = setup();
+    s.setApps([620]);
+    await s.c.launch(game); await s.c.tick();
+    const d = deferred<void>();
+    s.steam.closeGame.mockImplementationOnce(() => d.p);
+    const closing = s.c.closeGame();
+    s.setApps([]); await s.c.tick();
+    expect(s.c.state.kind).toBe("home");
+    await s.c.launch({ ...game, appId: "7", id: "steam:7" });
+    d.res(); await closing;
+    expect(s.c.state).toMatchObject({ kind: "launching", gameId: "steam:7" });
+  });
+
+  it("a reset landing mid-launch does not leave focusApp last", async () => {
+    const s = setup();
+    const d = deferred<void>();
+    s.input.setMode.mockImplementationOnce(() => d.p);
+    const launching = s.c.launch(game);
+    await s.c.closeGame();
+    d.res(); await launching;
+    expect(s.c.state.kind).toBe("home");
+    expect(s.gamescope.focusApp).not.toHaveBeenCalled();
+  });
+
+  it("closeGame returns home even if steam.closeGame throws", async () => {
+    const s = await (async () => { const x = setup(); x.setApps([620]); await x.c.launch(game); await x.c.tick(); return x; })();
+    s.steam.closeGame.mockRejectedValueOnce(new Error("EPERM"));
+    await expect(s.c.closeGame()).rejects.toThrow("EPERM");
+    expect(s.c.state).toEqual({ kind: "home" });
+    expect(s.gamescope.focusLauncher).toHaveBeenCalled();
+  });
+});
+
 describe("SessionController.connectSteam", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
@@ -201,6 +251,22 @@ describe("SessionController.connectSteam", () => {
     await p;
     expect(gamescope.focusLauncher).toHaveBeenCalled();
     expect(gamescope.clearFocusWindow).toHaveBeenCalled();
+  });
+
+  it("restores the launcher even if a step throws", async () => {
+    const { c, gamescope } = mk({});
+    gamescope.findWindowByClass.mockRejectedValueOnce(new Error("xprop"));
+    await expect(c.connectSteam()).rejects.toThrow("xprop");
+    expect(gamescope.clearFocusWindow).toHaveBeenCalled();
+    expect(gamescope.focusLauncher).toHaveBeenCalled();
+  });
+
+  it("is a no-op unless the session is home", async () => {
+    const { c, steam, gamescope } = mk({});
+    c.state = { kind: "overlay", gameId: "steam:620" };
+    await c.connectSteam();
+    expect(steam.connect).not.toHaveBeenCalled();
+    expect(gamescope.focusLauncher).not.toHaveBeenCalled();
   });
 
   it("ignores concurrent calls", async () => {
