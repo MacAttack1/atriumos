@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Replace the Phase 1 placeholder with the real AtriumOS launcher. It's a clean, modern, controller-first Electron app running full-screen in gamescope. It shows installed Steam games, launches them through a hidden Steam client, comes back over a running game when you press Home, and has a Quick Menu.
+**Goal:** Replace the Phase 1 placeholder with the real AtriumOS launcher. It's a clean, modern, controller-first Electron app running full-screen in gamescope. It shows installed Steam games, launches them through a hidden Steam client, comes back over a running game when you press Home, and has a Quick Menu. It also adds **OS updates from GitHub**: the device checks for and downloads new AtriumOS versions in the background, shows what changed, and applies them on the next restart, so nobody has to reinstall.
 
 **Architecture:** An Electron app in `launcher/`.
 - The **renderer** (React + TypeScript, built with Vite) is the UI.
@@ -29,6 +29,8 @@
 - AtriumOS owns the controller through InputPlumber intercept mode. Steam never receives Home or "…".
 - Gamescope reserved IDs: overlay app ID **769**. Properties: `STEAM_GAME`, `STEAM_INPUT_FOCUS`, `STEAM_OVERLAY` (on the launcher window); `GAMESCOPECTRL_BASELAYER_APPID`, `GAMESCOPECTRL_BASELAYER_WINDOW`, `GAMESCOPE_FOCUSABLE_APPS`, `GAMESCOPE_FOCUSABLE_WINDOWS` (on the root window).
 - InputPlumber: service `org.shadowblip.InputPlumber`. Composite devices are `/org/shadowblip/InputPlumber/CompositeDevice<N>` with interface `org.shadowblip.Input.CompositeDevice` (property `InterceptMode`: 0 none, 1 pass, 2 all; method `SetInterceptActivation(as triggers, s target)`; property `DBusDevices`). Their D-Bus targets have interface `org.shadowblip.Input.DBusDevice` and signal `InputEvent(s event, d value)`. Event names include `ui_up/down/left/right`, `ui_accept`, `ui_back`, `ui_guide`, `ui_quick`, `ui_quick2`, `ui_l1`, `ui_r1`, `ui_action`, `ui_context`.
+- **Updates never reboot on their own.** New versions download in the background (`bootc upgrade`, no `--apply`) and apply on the next restart, which the user chooses. Fedora's `bootc-fetch-apply-updates.timer` runs `bootc upgrade --apply` and reboots, so it is masked.
+- Images carry labels `org.opencontainers.image.version=<YYYYMMDD>.<short-sha>` and `org.opencontainers.image.revision=<full-sha>`; bootc shows the version.
 - Public README stays neutral (no emulator or console-maker names).
 - GPL-3.0.
 
@@ -39,6 +41,7 @@
 3. **InputPlumber not running (desktop PC, VM, keyboard user):** the launcher falls back to the browser Gamepad API and keyboard, with no double input when both exist. → Task 6 test.
 4. **Game exits or crashes while the overlay is closed:** the launcher returns to Home automatically and resets intercept mode to ALL. A game whose window never appears does not leave the user stuck: after 90 s with no game window, the launcher shows Home again. → Task 8 test.
 5. **gamescope hangs (frozen, not crashed):** the watchdog kills it after 3 missed checks, so the Phase 1 crash fallback can take over. → Task 10 test.
+6. **Update check while offline, or while the GitHub packages are private:** Settings shows "Couldn't check for updates" with the reason, never a spinner forever or a crash. A download interrupted mid-way leaves the running system untouched and can be retried. → Task 11 test.
 
 ## File Structure
 
@@ -64,6 +67,11 @@ launcher/
 system_files/usr/bin/atrium-launcher            replaced: runs the Electron app
 system_files/usr/bin/atrium-gaming-session      gamescope gets -e; starts watchdog
 system_files/usr/libexec/atrium/gamescope-watchdog
+system_files/usr/libexec/atrium/update-root      root helper: status | check | download (pkexec)
+system_files/usr/bin/atrium-update               user-facing wrapper → pkexec update-root
+system_files/usr/share/polkit-1/actions/org.atriumos.update.policy
+system_files/usr/lib/systemd/system/atrium-update.{service,timer}
+launcher/src/main/updates/updates.ts             status, check, download, changelog
 build_files/build.sh                            + steam, xprop, brightnessctl
 Containerfile                                   + node build stage for launcher/
 ```
@@ -385,7 +393,12 @@ export const IPC = { library:"library", launch:"launch", closeGame:"closeGame", 
 
 **Files:**
 - Modify `system_files/usr/bin/atrium-gaming-session`.
-- Create `system_files/usr/libexec/atrium/gamescope-watchdog`.
+- Create `system_files/usr/libexec/atrium/gamescope-watchdog
+system_files/usr/libexec/atrium/update-root      root helper: status | check | download (pkexec)
+system_files/usr/bin/atrium-update               user-facing wrapper → pkexec update-root
+system_files/usr/share/polkit-1/actions/org.atriumos.update.policy
+system_files/usr/lib/systemd/system/atrium-update.{service,timer}
+launcher/src/main/updates/updates.ts             status, check, download, changelog`.
 - Tests: extend `tests/gaming_session.bats`; create `tests/gamescope_watchdog.bats`.
 
 **Interfaces:**
@@ -407,7 +420,89 @@ export const IPC = { library:"library", launch:"launch", closeGame:"closeGame", 
 - [ ] **Step 4:** `tests/run-local.sh` passes.
 - [ ] **Step 5:** Commit `"session: gamescope steam integration flag and hang watchdog"`.
 
-### Task 11: CI, hardware checklist, and acceptance
+### Task 11: OS updates from GitHub
+
+**Files:**
+- Create: `system_files/usr/libexec/atrium/update-root`, `system_files/usr/bin/atrium-update`, `system_files/usr/share/polkit-1/actions/org.atriumos.update.policy`, `system_files/usr/lib/systemd/system/atrium-update.service`, `system_files/usr/lib/systemd/system/atrium-update.timer`, `launcher/src/main/updates/updates.ts`.
+- Modify: `build_files/build.sh` (`systemctl mask bootc-fetch-apply-updates.timer`, `systemctl enable atrium-update.timer`), `.github/workflows/build.yml` (pass `--label org.opencontainers.image.version=$(date -u +%Y%m%d).${GITHUB_SHA::7}` and `--label org.opencontainers.image.revision=$GITHUB_SHA` to both image builds), `Containerfile.nvidia` (labels carry over from the base, so the nvidia build passes the same labels), `tests/smoke.sh`, `launcher/src/shared/types.ts`, `launcher/src/main/main.ts`, `launcher/src/renderer/views/Settings.tsx`, `launcher/src/renderer/views/Home.tsx`.
+- Tests: `tests/update_root.bats`, `launcher/test/main/updates.test.ts`, extend `launcher/test/renderer/App.test.tsx`.
+
+**Interfaces:**
+- `update-root status|check|download`. It runs as root via pkexec; the policy `org.atriumos.update` has `allow_active=yes`, the same as session-select.
+  - `status`: `bootc status --json` passed through unchanged.
+  - `check`: `bootc upgrade --check --quiet`, then `bootc status --json`.
+  - `download`: `bootc upgrade --quiet` (stages for next boot, **never `--apply`**), then `bootc status --json`.
+  - Uses a `flock -n` on `/run/atrium-update.lock`. If busy, it exits 3 with `update already in progress` on stderr.
+  - Exit 2 for a bad argument. For any bootc failure it exits with bootc's exit code and its stderr.
+  - The bootc binary is `${ATRIUM_BOOTC:-bootc}` for tests.
+- `atrium-update status|check|download` = `exec pkexec /usr/libexec/atrium/update-root "$1"`.
+- `atrium-update.service` runs `update-root download` (`Type=oneshot`, `Nice=19`, `IOSchedulingClass=idle`). `atrium-update.timer` fires 15 min after boot, then every 6 h with `RandomizedDelaySec=30m` and `Persistent=true`.
+- Types added to `shared/types.ts`:
+```ts
+export interface OsVersion { version: string|null; digest: string; timestamp: string|null; revision: string|null }
+export type UpdateState =
+  | { kind: "upToDate"; current: OsVersion; checkedAt: number }
+  | { kind: "available"; current: OsVersion; next: OsVersion }
+  | { kind: "downloaded"; current: OsVersion; next: OsVersion }   // staged; applies on restart
+  | { kind: "busy"; current: OsVersion|null }
+  | { kind: "error"; current: OsVersion|null; message: string };
+export interface ChangeEntry { sha: string; title: string; date: string }
+// AtriumApi additions:
+//   updateStatus(): Promise<UpdateState>; checkForUpdates(): Promise<UpdateState>;
+//   downloadUpdate(): Promise<UpdateState>; changelog(from: string, to: string): Promise<ChangeEntry[]>;
+//   restartToUpdate(): Promise<void>   // = systemctl reboot
+```
+- `updates.ts`:
+  - `parseBootcStatus(json: string): { current: OsVersion|null; staged: OsVersion|null; cached: OsVersion|null }`
+    - reads `status.booted.image` / `status.staged.image` / `status.booted.cachedUpdate`
+    - `version` from `.version`, `digest` from `.imageDigest`, `timestamp` from `.timestamp`
+    - `revision` is the part after the last `.` in version when it looks like a hex sha (7–40 chars), else null
+  - `toUpdateState(parsed, now): UpdateState`:
+    - staged with a digest ≠ current → `downloaded`
+    - else cached with a digest ≠ current → `available`
+    - else `upToDate`
+  - `class Updates { constructor(run: Runner, fetchJson: (url: string) => Promise<unknown>, now: () => number) }` with `status()`, `check()` and `download()`. Each one runs `atrium-update <verb>` with a 15 min timeout and parses the result. Exit 3 gives `busy`. Any other non-zero gives `error` with the trimmed last stderr line, or `Couldn't reach GitHub` when stderr mentions `dial tcp|no such host|connection refused|timeout`.
+  - `changelog(fromSha, toSha)`:
+    - calls `https://api.github.com/repos/MacAttack1/atriumos/compare/<from>...<to>`
+    - maps `commits[]` to `{sha: sha.slice(0,7), title: commit.message.split("\n")[0], date: commit.author.date}`, newest first
+    - drops merge commits (`title` starting `Merge pull request`)
+    - returns `[]` on any failure; GitHub rate limits are not an error
+- UI:
+  - **Settings → Updates** shows the current version, the state line and an action button:
+    - **Check for updates**
+    - **Download** when `available`
+    - **Restart to update** when `downloaded`
+  - **What's new** lists the changelog entries for `current.revision...next.revision`.
+  - **Home** shows a slim banner when `downloaded` ("Update ready, restart to apply"). Pressing `accept` on it opens Settings → Updates.
+  - The launcher calls `updateStatus()` at start and every 30 min, so a background download shows up on its own.
+
+- [ ] **Step 1: Failing tests:**
+  - `update_root.bats` (fake bootc on PATH, temp lock via `ATRIUM_UPDATE_LOCK`):
+    - `check` runs `upgrade --check --quiet`, then `status --json`
+    - `download` runs `upgrade --quiet` and never `--apply`
+    - bad verb exits 2
+    - when the lock is held, it exits 3 and bootc is not called
+    - a bootc failure passes its exit code and stderr through
+  - `updates.test.ts`:
+    - `parseBootcStatus` on fixtures: booted only; booted plus cachedUpdate; booted plus staged; null `version`
+    - `toUpdateState` for all three outcomes
+    - revision parsed from `20261216.84e5010`; `null` for `45.20261216`
+    - exit 3 gives `busy`
+    - stderr `dial tcp: lookup ghcr.io: no such host` gives `error` "Couldn't reach GitHub"
+    - `changelog` drops merge commits and returns `[]` when fetchJson rejects
+  - `App.test.tsx`:
+    - `downloaded` state shows the Home banner and Restart to update in Settings
+    - `available` shows Download, and clicking it calls `downloadUpdate`
+    - `error` shows the message
+  - Smoke checks:
+    - root mode: `build.sh` masks `bootc-fetch-apply-updates.timer` and enables `atrium-update.timer`; the workflow sets the version label
+    - image mode: `systemctl is-enabled bootc-fetch-apply-updates.timer` prints `masked`; `atrium-update.timer` is enabled; `/usr/libexec/atrium/update-root` is executable
+- [ ] **Step 2:** FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** `tests/run-local.sh` passes.
+- [ ] **Step 5:** Commit `"updates: background downloads from GitHub, never auto-reboot; launcher update screen"`.
+
+### Task 12: CI, hardware checklist, and acceptance
 
 **Files:** Modify `.github/workflows/build.yml` (the checks job installs Node 22 via `actions/setup-node@v4` and runs `npm --prefix launcher ci && npm --prefix launcher test`). Create `docs/testing/phase2-acceptance.md`.
 
@@ -425,4 +520,7 @@ export const IPC = { library:"library", launch:"launch", closeGame:"closeGame", 
   10. Steam's own UI never appears except for the sign-in in item 3.
   11. Switch to Desktop and back still work, with the Phase 1 items unchanged.
   12. Frozen gamescope: from SSH, `pkill -STOP gamescope`. Within about 20 s it's killed, and the crash fallback lands on the desktop after repeats.
+  13. Updates: Settings → Updates shows the installed version. After a newer image is published, **Check for updates** shows it with What's new, **Download** stages it, and the Home banner appears. Nothing reboots by itself. **Restart to update** boots the new version, and the boot menu still offers the previous one.
+  14. Leave the device on for over 6 h (or `sudo systemctl start atrium-update.service`). A newer version downloads in the background and the banner appears without any action.
+  15. Updates offline (Wi-Fi off): **Check for updates** shows "Couldn't reach GitHub".
 - [ ] **Step 3:** Commit `"phase 2: CI node checks and acceptance checklist"`.
