@@ -6,6 +6,7 @@ import { SessionController } from "./session/controller";
 import { SteamClient, type SpawnDetached } from "./steam/client";
 import { findSteamRoot, readInstalledGames } from "./steam/library";
 import { SystemControls } from "./system/system";
+import { Updates } from "./updates/updates";
 import { IPC, type Game, type InputAction, type ReleaseInfo, type SessionState } from "../shared/types";
 
 const RELEASE_FILE = "/usr/share/atriumos/release";
@@ -26,6 +27,8 @@ export interface WireDeps {
   spawnDetached: SpawnDetached;
   createBus: () => Promise<BusLike>;
   readGames?: (steamRoot: string) => Promise<Game[]>;
+  /** GitHub API reader for the changelog; rejects on any failure. */
+  fetchJson?: (url: string) => Promise<unknown>;
   now?: () => number;
   readFile?: (path: string) => Promise<string>;
   setInterval?: (fn: () => void, ms: number) => unknown;
@@ -45,6 +48,7 @@ export async function wireServices(win: WindowLike, deps: WireDeps): Promise<Wir
   const steamRoot = findSteamRoot(deps.homedir, deps.exists);
   const steam = new SteamClient({ steamRoot, run: deps.run, spawnDetached: deps.spawnDetached });
   const system = new SystemControls(deps.run);
+  const updates = new Updates(deps.run, deps.fetchJson ?? (async () => { throw new Error("no fetch"); }), deps.now ?? Date.now);
   const readGames = deps.readGames ?? ((r: string) => readInstalledGames(r));
 
   // No InputPlumber (desktop, VM): input stays null and the renderer's Gamepad/keyboard fallback is used.
@@ -101,6 +105,11 @@ export async function wireServices(win: WindowLike, deps: WireDeps): Promise<Wir
   h(IPC.release, () => release());
   h(IPC.getSession, () => controller.state);
   h(IPC.quickMenu, (_e, open: boolean) => controller.setModal(open === true));
+  h(IPC.updateStatus, () => updates.status());
+  h(IPC.checkForUpdates, () => updates.check());
+  h(IPC.downloadUpdate, () => updates.download());
+  h(IPC.changelog, (_e, from: string, to: string) => updates.changelog(String(from), String(to)));
+  h(IPC.restartToUpdate, async () => { await deps.run("systemctl", ["reboot"]); });
   h(IPC.power, (_e, a: Parameters<SystemControls["power"]>[0]) => system.power(a));
 
   const setIv = deps.setInterval ?? ((fn, ms) => setInterval(fn, ms));

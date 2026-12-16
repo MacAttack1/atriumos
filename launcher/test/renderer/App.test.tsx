@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, act, fireEvent, waitFor } from "@testing-library/react";
 import { App } from "../../src/renderer/App";
-import type { AtriumApi, Game, InputAction, SessionState, SteamState, SystemStatus } from "../../src/shared/types";
+import type { AtriumApi, ChangeEntry, Game, InputAction, SessionState, SteamState, SystemStatus, UpdateState, OsVersion } from "../../src/shared/types";
 
 const game = (appId: string, title: string, lastPlayed?: number): Game => ({
   id: "steam:" + appId, store: "steam", appId, title, installed: true, sizeBytes: 12_400_000_000, lastPlayed,
@@ -16,6 +16,10 @@ const STATUS: SystemStatus = { batteryPercent: 76, charging: true, wifiConnected
 let inputCb: ((a: InputAction) => void) | null;
 let sessionCb: ((s: SessionState) => void) | null;
 let initialSession: SessionState = { kind: "home" };
+const CUR: OsVersion = { version: "20261215.1111111", digest: "sha256:aaa", timestamp: null, revision: "1111111" };
+const NEXT: OsVersion = { version: "20261216.84e5010", digest: "sha256:bbb", timestamp: null, revision: "84e5010" };
+let updateState: UpdateState = { kind: "upToDate", current: CUR, checkedAt: 1 };
+let changes: ChangeEntry[] = [];
 let api: { [K in keyof AtriumApi]: ReturnType<typeof vi.fn> };
 
 function fake(games: Game[] = GAMES, steam: SteamState = { installed: true, signedIn: true, running: true }) {
@@ -27,6 +31,8 @@ function fake(games: Game[] = GAMES, steam: SteamState = { installed: true, sign
     setMuted: vi.fn(async () => {}), setWifi: vi.fn(async () => {}), setBluetooth: vi.fn(async () => {}),
     setPowerProfile: vi.fn(async () => {}), power: vi.fn(async () => {}),
     release: vi.fn(async () => ({ name: "AtriumOS", version: "0.1.0" })),
+    updateStatus: vi.fn(async () => updateState), checkForUpdates: vi.fn(async () => updateState),
+    downloadUpdate: vi.fn(async () => updateState), changelog: vi.fn(async () => changes), restartToUpdate: vi.fn(async () => {}),
     quickMenu: vi.fn(async () => {}), session: vi.fn(async () => initialSession),
     onInput: vi.fn((cb) => { inputCb = cb; return () => { inputCb = null; }; }),
     onSession: vi.fn((cb) => { sessionCb = cb; return () => { sessionCb = null; }; }),
@@ -38,7 +44,7 @@ const press = (...as: InputAction[]) => { for (const a of as) act(() => { inputC
 const session = (s: SessionState) => act(() => { sessionCb!(s); });
 const focused = () => document.querySelector("[data-focused='true']");
 
-beforeEach(() => { localStorage.clear(); initialSession = { kind: "home" }; fake(); });
+beforeEach(() => { updateState = { kind: "upToDate", current: CUR, checkedAt: 1 }; changes = []; localStorage.clear(); initialSession = { kind: "home" }; fake(); });
 afterEach(() => cleanup());
 
 describe("App", () => {
@@ -275,5 +281,82 @@ describe("App", () => {
     render(<App />);
     expect(await screen.findByText("76%")).toBeTruthy();
     expect(screen.getByLabelText(/Battery 76%, charging/)).toBeTruthy();
+  });
+
+  describe("updates", () => {
+    const toSettings = async () => {
+      await screen.findByRole("heading", { name: "Portal 2" });
+      press("tabNext", "tabNext");
+    };
+
+    it("downloaded: Home banner, accept opens Settings on Updates, Restart to update restarts", async () => {
+      updateState = { kind: "downloaded", current: CUR, next: NEXT };
+      changes = [{ sha: "84e5010", title: "Faster boot", date: "2026-12-16T00:00:00Z" }];
+      render(<App />);
+      const banner = await screen.findByText(/Update ready, restart to apply/);
+      expect(banner).toBeTruthy();
+      expect(focused()?.textContent).toBe("Play");   // the banner never steals the primary focus
+      press("up");
+      expect(focused()?.textContent).toContain("Update ready");
+      press("accept");
+      expect(screen.getByRole("tab", { name: "Settings" }).getAttribute("aria-selected")).toBe("true");
+      await waitFor(() => expect(focused()?.textContent).toBe("Restart to update"));
+      expect(await screen.findByText("Faster boot")).toBeTruthy();
+      expect(api.changelog).toHaveBeenCalledWith("1111111", "84e5010");
+      press("accept");
+      expect(api.restartToUpdate).toHaveBeenCalled();
+    });
+
+    it("no banner when up to date", async () => {
+      render(<App />);
+      await screen.findByRole("heading", { name: "Portal 2" });
+      expect(screen.queryByText(/Update ready/)).toBeNull();
+    });
+
+    it("up to date: shows the version and Check for updates calls checkForUpdates", async () => {
+      render(<App />);
+      await toSettings();
+      expect(await screen.findByText("20261215.1111111")).toBeTruthy();
+      const btn = await screen.findByRole("button", { name: "Check for updates" });
+      fireEvent.click(btn);
+      expect(api.checkForUpdates).toHaveBeenCalled();
+    });
+
+    it("available: shows Download and clicking it calls downloadUpdate", async () => {
+      updateState = { kind: "available", current: CUR, next: NEXT };
+      render(<App />);
+      await toSettings();
+      const btn = await screen.findByRole("button", { name: "Download" });
+      fireEvent.click(btn);
+      expect(api.downloadUpdate).toHaveBeenCalled();
+      expect(screen.queryByText(/Update ready/)).toBeNull();
+    });
+
+    it("error: shows the message", async () => {
+      updateState = { kind: "error", current: CUR, message: "Couldn't reach GitHub" };
+      render(<App />);
+      await toSettings();
+      expect(await screen.findByText(/Couldn't check for updates/)).toBeTruthy();
+      expect(screen.getByText(/Couldn't reach GitHub/)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Check for updates" })).toBeTruthy();
+    });
+
+    it("a failed IPC call becomes an error line, never an endless spinner", async () => {
+      render(<App />);
+      await toSettings();
+      api.checkForUpdates.mockRejectedValueOnce(new Error("ipc down"));
+      fireEvent.click(await screen.findByRole("button", { name: "Check for updates" }));
+      expect(await screen.findByText(/ipc down/)).toBeTruthy();
+    });
+
+    it("polls updateStatus at start and every 30 minutes", async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      try {
+        render(<App />);
+        expect(api.updateStatus).toHaveBeenCalledTimes(1);
+        act(() => { vi.advanceTimersByTime(30 * 60_000); });
+        expect(api.updateStatus).toHaveBeenCalledTimes(2);
+      } finally { vi.useRealTimers(); }
+    });
   });
 });

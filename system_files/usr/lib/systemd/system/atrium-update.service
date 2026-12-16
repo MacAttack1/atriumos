@@ -1,0 +1,10 @@
+[Unit]
+Description=AtriumOS: download the latest OS update (applies on next restart)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+ExecStart=/usr/libexec/atrium/update-root download

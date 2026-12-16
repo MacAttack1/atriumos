@@ -144,6 +144,27 @@ else
   check "workflow resolves akmods tag" grep -q 'ostree.linux' "$REPO/.github/workflows/build.yml"
 fi
 
+# --- OS updates -------------------------------------------------------------------
+check "update-root executable" test -x "$(r /usr/libexec/atrium/update-root)"
+check "atrium-update executable" test -x "$(r /usr/bin/atrium-update)"
+check "update polkit action installed" test -f "$(r /usr/share/polkit-1/actions/org.atriumos.update.policy)"
+check "update polkit lets the active user update" grep -q "<allow_active>yes</allow_active>" "$(r /usr/share/polkit-1/actions/org.atriumos.update.policy)"
+check "update service unit" test -f "$(r /usr/lib/systemd/system/atrium-update.service)"
+check "update timer unit" test -f "$(r /usr/lib/systemd/system/atrium-update.timer)"
+check "update-root never applies" bash -c "! grep -q -- '--apply' '$(r /usr/libexec/atrium/update-root)'"
+if in_image; then
+  # shellcheck disable=SC2016  # expanded by the inner bash, on purpose
+  check "bootc auto-apply timer is masked" bash -c '[[ $(systemctl is-enabled bootc-fetch-apply-updates.timer) == masked ]]'
+  # shellcheck disable=SC2016  # expanded by the inner bash, on purpose
+  check "atrium-update timer enabled" bash -c '[[ $(systemctl is-enabled atrium-update.timer) == enabled ]]'
+else
+  check "build.sh masks the bootc auto-apply timer" grep -q 'systemctl mask bootc-fetch-apply-updates.timer' "$REPO/build_files/build.sh"
+  check "build.sh enables the update timer" grep -q 'systemctl enable atrium-update.timer' "$REPO/build_files/build.sh"
+  check "workflow labels image version" grep -q 'org.opencontainers.image.version=' "$REPO/.github/workflows/build.yml"
+  check "workflow labels image revision" grep -q 'org.opencontainers.image.revision=' "$REPO/.github/workflows/build.yml"
+  check "both builds carry the labels" bash -c "[[ \$(grep -c 'image.version=' '$REPO/.github/workflows/build.yml') -ge 2 ]]"
+fi
+
 # --- Branding (os-release) ---------------------------------------------------------
 # shellcheck disable=SC2016  # $(...) below is expanded by the inner bash, on purpose
 if in_image; then

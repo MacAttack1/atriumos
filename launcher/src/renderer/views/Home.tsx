@@ -1,4 +1,5 @@
-import type { Game, SteamState } from "../../shared/types";
+import { useEffect, useRef } from "react";
+import type { Game, SteamState, UpdateState } from "../../shared/types";
 import { Art } from "../components/Art";
 import { EmptyLibrary, emptyLibraryHasAction } from "../components/EmptyLibrary";
 import { Focusable } from "../components/Focusable";
@@ -12,30 +13,49 @@ interface Props {
   input: InputSlot;
   games: Game[];
   steam: SteamState | null;
+  update?: UpdateState | null;
   onPlay: (g: Game) => void;
   onOpen: (g: Game) => void;
   onConnect: () => void;
+  onOpenUpdates?: () => void;
 }
 
-export function Home({ input, games, steam, onPlay, onOpen, onConnect }: Props) {
+export function Home({ input, games, steam, update, onPlay, onOpen, onConnect, onOpenUpdates }: Props) {
+  const banner = update?.kind === "downloaded" && !!onOpenUpdates;
   const hero = featured(games);
   const recent = games.filter((g) => g.lastPlayed).sort(byRecent).slice(0, 10);
   const installed = games.filter((g) => g.installed).sort(byTitle);
   const rowsOf = (prefix: string, list: Game[]): FocusItem[] => list.map((g) => ({ id: `${prefix}:${g.id}`, onAccept: () => onOpen(g) }));
 
-  const rows: FocusItem[][] = hero
+  const bannerRow: FocusItem[][] = banner ? [[{ id: "update", onAccept: onOpenUpdates }]] : [];
+  const rows: FocusItem[][] = [...bannerRow, ...(hero
     ? [[{ id: "play", onAccept: () => onPlay(hero) }], rowsOf("continue", recent), rowsOf("installed", installed)]
-    : [emptyLibraryHasAction(steam) ? [{ id: "connect", onAccept: onConnect }] : []];
-  const grid = useFocusGrid(rows);
+    : [emptyLibraryHasAction(steam) ? [{ id: "connect", onAccept: onConnect }] : []])];
+  // The banner sits above everything, but the primary action keeps the initial focus.
+  const grid = useFocusGrid(rows, { row: banner ? 1 : 0, col: 0 });
+  // The banner can appear or go away while the user is on Home; keep focus on what it was on.
+  const lastFocused = useRef<string | undefined>(undefined);
+  const wasBanner = useRef(banner);
+  useEffect(() => {
+    if (wasBanner.current !== banner && lastFocused.current) grid.focus(lastFocused.current);
+    wasBanner.current = banner;
+    lastFocused.current = grid.focusedId;
+  });
+  const bannerEl = banner && (
+    <Focusable focused={grid.focusedId === "update"} onAccept={onOpenUpdates} className="update-banner">
+      Update ready, restart to apply
+    </Focusable>
+  );
   bind(input, grid.handle);
 
   if (!hero) {
-    return <main className="view view-home is-empty"><EmptyLibrary steam={steam} focused={grid.focusedId === "connect"} onConnect={onConnect} /></main>;
+    return <main className="view view-home is-empty">{bannerEl}<EmptyLibrary steam={steam} focused={grid.focusedId === "connect"} onConnect={onConnect} /></main>;
   }
 
   const meta = [formatLastPlayed(hero.lastPlayed), formatSize(hero.sizeBytes)].filter(Boolean);
   return (
     <main className="view view-home">
+      {bannerEl}
       <section className="hero" data-testid="hero" data-scrolled={grid.focusedId !== "play" ? "true" : "false"}>
         <div className="hero-art"><Art key={hero.id} src={hero.art.hero} title={hero.title} kind="hero" /></div>
         <div className="hero-content">

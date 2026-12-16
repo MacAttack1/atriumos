@@ -7,6 +7,13 @@ import { spawnDetached } from "./steam/client";
 import { windowOptions } from "./window";
 import { wireServices } from "./wire";
 
+/** GitHub API read with a 10 s timeout; rejects on any non-2xx. */
+async function fetchJson(url: string): Promise<unknown> {
+  const res = await fetch(url, { headers: { Accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(10_000) });
+  if (!res.ok) throw new Error(`GitHub ${res.status}`);
+  return res.json();
+}
+
 async function createWindow(): Promise<void> {
   const win = new BrowserWindow(windowOptions(path.join(__dirname, "preload.js")));
   const wired = await wireServices(win, {
@@ -16,6 +23,7 @@ async function createWindow(): Promise<void> {
     homedir: os.homedir(),
     exists: existsSync,
     spawnDetached,
+    fetchJson,
     createBus: async () => (await import("dbus-next")).systemBus() as never,
   });
   win.once("ready-to-show", () => { void wired.start(); });

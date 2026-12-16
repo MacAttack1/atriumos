@@ -47,6 +47,12 @@ systemctl enable atrium-autologin-init.service
 # the launcher starts it hidden. Keep this after the steam install.
 rm -f /etc/xdg/autostart/steam.desktop
 
+# --- OS updates ---------------------------------------------------------------
+# Updates download in the background and apply on the restart the user chooses.
+# Fedora's own timer runs `bootc upgrade --apply`, which reboots on its own: never allow it.
+systemctl mask bootc-fetch-apply-updates.timer
+systemctl enable atrium-update.timer
+
 # --- Variant --------------------------------------------------------------------
 echo "VARIANT=${VARIANT:-standard}" >> /usr/share/atriumos/release
 

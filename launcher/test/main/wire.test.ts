@@ -60,6 +60,20 @@ describe("wireServices", () => {
     expect(w.controller.state.kind).toBe("inGame");
   });
 
+  it("update channels run atrium-update, read the changelog, and restart with systemctl reboot", async () => {
+    const fetchJson = vi.fn(async () => ({ commits: [{ sha: "abcdef0123", commit: { message: "x\ny", author: { date: "d" } } }] }));
+    const m = mk({ fetchJson });
+    await wireServices(m.win, m.deps);
+    expect((await m.handlers.get("checkForUpdates")!({})).kind).toBe("error"); // fake runner exits 1
+    await m.handlers.get("downloadUpdate")!({});
+    await m.handlers.get("updateStatus")!({});
+    expect(m.calls).toEqual(expect.arrayContaining([["atrium-update", "check"], ["atrium-update", "download"], ["atrium-update", "status"]]));
+    expect(await m.handlers.get("changelog")!({}, "a1", "b2")).toEqual([{ sha: "abcdef0", title: "x", date: "d" }]);
+    expect(fetchJson).toHaveBeenCalledWith("https://api.github.com/repos/MacAttack1/atriumos/compare/a1...b2");
+    await m.handlers.get("restartToUpdate")!({});
+    expect(m.calls).toContainEqual(["systemctl", "reboot"]);
+  });
+
   it("library is empty without a Steam root", async () => {
     const m = mk({}, false); await wireServices(m.win, m.deps);
     expect(await m.handlers.get("library")!({})).toEqual([]);

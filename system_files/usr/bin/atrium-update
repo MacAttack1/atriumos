@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# atrium-update status|check|download — OS updates (stages new versions; never reboots).
+set -euo pipefail
+
+case "${1:-}" in
+  status|check|download) ;;
+  *) echo "usage: atrium-update status|check|download" >&2; exit 2 ;;
+esac
+
+exec pkexec /usr/libexec/atrium/update-root "$1"

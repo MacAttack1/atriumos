@@ -1,4 +1,5 @@
-import type { ReleaseInfo, SteamState } from "../../shared/types";
+import { useEffect, useState } from "react";
+import type { ChangeEntry, ReleaseInfo, SteamState, UpdateState } from "../../shared/types";
 import { Focusable } from "../components/Focusable";
 import { ACCENTS } from "../accent";
 import { bind, type InputSlot } from "../nav/bind";
@@ -11,6 +12,41 @@ interface Props {
   onAccent: (c: string) => void;
   onConnect: () => void;
   release: ReleaseInfo | null;
+  update?: UpdateState | null;
+  updateBusy?: boolean;
+  /** Open with the Updates action focused (arriving from the Home banner). */
+  focusUpdates?: boolean;
+  onCheck?: () => void;
+  onDownload?: () => void;
+  onRestart?: () => void;
+  loadChangelog?: (from: string, to: string) => Promise<ChangeEntry[]>;
+}
+
+function updateLine(u: UpdateState | null | undefined, busy: boolean): string {
+  if (busy) return "Working…";
+  if (!u) return "Checking…";
+  switch (u.kind) {
+    case "upToDate": return "You’re up to date.";
+    case "available": return `Version ${u.next.version ?? "newer"} is available.`;
+    case "downloaded": return "Update ready. Restart to apply it. Your games and settings are kept.";
+    case "busy": return "Another update operation is in progress.";
+    case "error": return `Couldn't check for updates: ${u.message}`;
+  }
+}
+
+/** Everything that changed between the installed version and the one that's coming. */
+function useChangelog(u: UpdateState | null | undefined, load?: Props["loadChangelog"]): ChangeEntry[] {
+  const [entries, setEntries] = useState<ChangeEntry[]>([]);
+  const from = u?.kind === "available" || u?.kind === "downloaded" ? u.current.revision : null;
+  const to = u?.kind === "available" || u?.kind === "downloaded" ? u.next.revision : null;
+  useEffect(() => {
+    setEntries([]);
+    if (!load || !from || !to) return;
+    let live = true;
+    load(from, to).then((e) => { if (live) setEntries(e); }, () => {});
+    return () => { live = false; };
+  }, [load, from, to]);
+  return entries;
 }
 
 function steamLine(s: SteamState | null): string {
@@ -20,13 +56,19 @@ function steamLine(s: SteamState | null): string {
   return s.running ? "Signed in and running in the background." : "Signed in.";
 }
 
-export function Settings({ input, steam, accent, onAccent, onConnect, release }: Props) {
+export function Settings({ input, steam, accent, onAccent, onConnect, release, update, updateBusy = false, focusUpdates, onCheck, onDownload, onRestart, loadChangelog }: Props) {
+  const kind = update?.kind;
+  const action = updateBusy ? null : kind === "downloaded" ? { label: "Restart to update", run: onRestart }
+    : kind === "available" ? { label: "Download", run: onDownload } : { label: "Check for updates", run: onCheck };
+  const act = () => { action?.run?.(); };
+  const changes = useChangelog(update, loadChangelog);
   const canConnect = !!steam && steam.installed && !steam.signedIn;
   const rows: FocusItem[][] = [
     canConnect ? [{ id: "connect", onAccept: onConnect }] : [],
     ACCENTS.map((a) => ({ id: `accent:${a.color}`, onAccept: () => onAccent(a.color) })),
+    [{ id: "update", onAccept: act }],
   ];
-  const grid = useFocusGrid(rows);
+  const grid = useFocusGrid(rows, { row: focusUpdates ? 2 : 0, col: 0 });
   bind(input, grid.handle);
 
   return (
@@ -53,6 +95,26 @@ export function Settings({ input, steam, accent, onAccent, onConnect, release }:
               </Focusable>
             ))}
           </div>
+        </section>
+
+        <section className="setting">
+          <h2 className="setting-title">Updates</h2>
+          <dl className="facts">
+            <div><dt>Current version</dt><dd className="num">{update?.current?.version ?? release?.version ?? "Unknown"}</dd></div>
+          </dl>
+          <p className="setting-line" role="status">{updateLine(update, updateBusy)}</p>
+          {action && (
+            <Focusable focused={grid.focusedId === "update"} onAccept={act}
+              className={`btn${kind === "downloaded" || kind === "available" ? " btn-primary" : ""}`}>{action.label}</Focusable>
+          )}
+          {changes.length > 0 && (
+            <div className="whats-new">
+              <h3 className="setting-subtitle">What’s new</h3>
+              <ul className="changes">
+                {changes.map((c) => <li key={c.sha}><span>{c.title}</span><span className="num change-sha">{c.sha}</span></li>)}
+              </ul>
+            </div>
+          )}
         </section>
 
         <section className="setting">

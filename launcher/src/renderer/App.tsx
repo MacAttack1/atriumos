@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Game, InputAction, ReleaseInfo, SessionState, SteamState, SystemStatus } from "../shared/types";
+import type { Game, InputAction, ReleaseInfo, SessionState, SteamState, SystemStatus, UpdateState } from "../shared/types";
 import { applyAccent, loadAccent, saveAccent } from "./accent";
 import { useInput } from "./input/useInput";
 import type { Handler } from "./nav/bind";
@@ -13,6 +13,11 @@ import { Settings } from "./views/Settings";
 import { TABS, TopBar, type Tab } from "./views/TopBar";
 
 const SYSTEM_POLL_MS = 5_000;
+const UPDATE_POLL_MS = 30 * 60_000;
+
+/** A failed or busy re-check must not hide an update that is already staged. */
+const keepStaged = (prev: UpdateState | null, next: UpdateState): UpdateState =>
+  prev?.kind === "downloaded" && (next.kind === "error" || next.kind === "busy") ? prev : next;
 
 export function App() {
   const api = window.atrium;
@@ -25,6 +30,11 @@ export function App() {
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [release, setRelease] = useState<ReleaseInfo | null>(null);
   const [accent, setAccent] = useState(loadAccent);
+  const [update, setUpdate] = useState<UpdateState | null>(null);
+  const [updateBusy, setUpdateBusy] = useState(false);
+  const updateBusyRef = useRef(false);
+  // Set when the Home banner sends the user to Settings, so Settings opens on the Updates action.
+  const focusUpdates = useRef(false);
 
   // One slot per layer; each view points its slot at its current handler while rendering.
   const viewSlot = useRef<Handler | null>(null);
@@ -43,6 +53,29 @@ export function App() {
   const loadSystem = useCallback(() => {
     api.system().then(setStatus, (e) => console.error("atrium: system failed", e));
   }, [api]);
+
+  const pollUpdate = useCallback(() => {
+    api.updateStatus().then((u) => setUpdate((p) => keepStaged(p, u)), (e) => console.error("atrium: updateStatus failed", e));
+  }, [api]);
+  useEffect(() => {
+    pollUpdate();
+    const t = setInterval(pollUpdate, UPDATE_POLL_MS);
+    return () => clearInterval(t);
+  }, [pollUpdate]);
+
+  const runUpdate = useCallback((call: () => Promise<UpdateState>) => {
+    if (updateBusyRef.current) return;
+    updateBusyRef.current = true;
+    setUpdateBusy(true);
+    call().then(
+      (u) => setUpdate((p) => keepStaged(p, u)),
+      (e) => setUpdate((p) => keepStaged(p, { kind: "error", current: p?.current ?? null, message: e instanceof Error ? e.message : String(e) })),
+    ).finally(() => { updateBusyRef.current = false; setUpdateBusy(false); });
+  }, []);
+  const checkUpdate = () => runUpdate(() => api.checkForUpdates());
+  const downloadUpdate = () => runUpdate(() => api.downloadUpdate());
+  const restartToUpdate = () => { api.restartToUpdate().catch((e) => console.error("atrium: restartToUpdate failed", e)); };
+  const openUpdates = () => { focusUpdates.current = true; setPage(null); setTab("Settings"); };
 
   useEffect(() => {
     loadLibrary();
@@ -82,7 +115,7 @@ export function App() {
   const chooseAccent = (c: string) => { setAccent(c); saveAccent(c); applyAccent(c); };
   const connect = () => { api.connectSteam().then(loadSteam, (e) => console.error("atrium: connectSteam failed", e)); };
   const play = (g: Game) => { void api.launch(g.id); };
-  const switchTab = (t: Tab) => { setPage(null); setTab(t); };
+  const switchTab = (t: Tab) => { focusUpdates.current = false; setPage(null); setTab(t); };
 
   useInput((a: InputAction) => {
     const kind = session.kind;
@@ -145,11 +178,13 @@ export function App() {
       {games === null ? <main className="view" aria-busy="true" /> : page ? (
         <GamePage key={page.id} input={pageSlot} game={page} onPlay={play} />
       ) : tab === "Home" ? (
-        <Home key="home" input={viewSlot} games={list} steam={steam} onPlay={play} onOpen={setPage} onConnect={connect} />
+        <Home key="home" input={viewSlot} games={list} steam={steam} update={update} onPlay={play} onOpen={setPage} onConnect={connect} onOpenUpdates={openUpdates} />
       ) : tab === "Library" ? (
         <Library key="library" input={viewSlot} games={list} steam={steam} onOpen={setPage} onConnect={connect} />
       ) : (
-        <Settings key="settings" input={viewSlot} steam={steam} accent={accent} onAccent={chooseAccent} onConnect={connect} release={release} />
+        <Settings key="settings" input={viewSlot} steam={steam} accent={accent} onAccent={chooseAccent} onConnect={connect} release={release}
+          update={update} updateBusy={updateBusy} focusUpdates={focusUpdates.current} onCheck={checkUpdate} onDownload={downloadUpdate}
+          onRestart={restartToUpdate} loadChangelog={(a, b) => api.changelog(a, b)} />
       )}
       {quick}
     </div>
