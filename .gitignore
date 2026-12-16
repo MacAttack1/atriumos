@@ -2,3 +2,7 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+
+launcher/node_modules
+launcher/dist
+launcher/out

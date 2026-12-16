@@ -36,7 +36,7 @@ if in_image; then
 fi
 
 # --- Task 2: gaming packages --------------------------------------------------
-PKGS=(gamescope inputplumber python3-pygame kdialog)
+PKGS=(gamescope inputplumber kdialog steam xprop brightnessctl)
 if in_image; then
   for p in "${PKGS[@]}"; do check "package $p installed" rpm -q "$p"; done
   # shellcheck disable=SC2016  # expanded by the inner bash, on purpose
@@ -44,6 +44,12 @@ if in_image; then
 else
   for p in "${PKGS[@]}"; do check "build.sh installs $p" grep -qE "dnf5 install .*\b$p\b" "$REPO/build_files/build.sh"; done
   check "build.sh enables inputplumber" grep -q 'systemctl enable inputplumber.service' "$REPO/build_files/build.sh"
+fi
+
+# --- Task 7 (launcher plan): system controls ---------------------------------
+if in_image; then
+  for p in wireplumber NetworkManager bluez; do check "base provides $p" rpm -q "$p"; done
+  check "base provides a power-profiles service (ppd or tuned-ppd)" rpm -q --whatprovides ppd-service
 fi
 
 # --- Task 3: session switching --------------------------------------------------
@@ -56,6 +62,8 @@ check "polkit lets the active user switch" grep -q "<allow_active>yes</allow_act
 # --- Task 4: gaming session -----------------------------------------------------
 check "gaming session file" test -f "$(r /usr/share/wayland-sessions/atrium-gaming.desktop)"
 check "gaming session script executable" test -x "$(r /usr/bin/atrium-gaming-session)"
+check "gamescope-watchdog executable" test -x "$(r /usr/libexec/atrium/gamescope-watchdog)"
+check "gaming session passes -e to gamescope" grep -q -- '-e --hide-cursor-delay 3000 --' "$(r /usr/bin/atrium-gaming-session)"
 check "autologin-init executable" test -x "$(r /usr/libexec/atrium/autologin-init)"
 check "autologin-init unit" test -f "$(r /usr/lib/systemd/system/atrium-autologin-init.service)"
 if in_image; then
@@ -66,10 +74,27 @@ else
   check "build.sh enables autologin-init" grep -q 'systemctl enable atrium-autologin-init.service' "$REPO/build_files/build.sh"
 fi
 
-# --- Task 5: placeholder launcher -----------------------------------------------
+# --- Task 5: launcher ------------------------------------------------------------
 check "atrium-launcher executable" test -x "$(r /usr/bin/atrium-launcher)"
-check "no python bytecode shipped" bash -c "! find '$(r /usr/lib/atrium)' -name '*.pyc' | grep -q ."
-check "placeholder app present" test -f "$(r /usr/lib/atrium/placeholder/app.py)"
+# shellcheck disable=SC2016  # the literal script text, on purpose
+check "atrium-launcher execs the Electron app" grep -q 'exec "${ATRIUM_ELECTRON:-/usr/lib/atrium/launcher/atrium-launcher}" --ozone-platform=x11 --enable-features=UseOzonePlatform --enable-transparent-visuals "\$@"' "$(r /usr/bin/atrium-launcher)"
+check "atrium-launcher records gamescope's display for the watchdog" grep -q 'gamescope-display' "$(r /usr/bin/atrium-launcher)"
+check "no placeholder launcher shipped" test ! -e "$(r /usr/lib/atrium/placeholder)"
+if in_image; then
+  check "launcher binary executable" test -x /usr/lib/atrium/launcher/atrium-launcher
+  # shellcheck disable=SC2016  # expanded by the inner bash, on purpose
+  check "chrome-sandbox is setuid root" bash -c '[[ $(stat -c "%a %U" /usr/lib/atrium/launcher/chrome-sandbox) == "4755 root" ]]'
+  missing=$(ldd /usr/lib/atrium/launcher/atrium-launcher 2>&1 | grep 'not found' || true)
+  check "launcher libraries all resolve" test -z "$missing"
+  [[ -z "$missing" ]] || echo "$missing"
+else
+  check "build.sh installs Electron runtime libs" grep -qE 'dnf5 install .*\bnss\b.*\bgtk3\b|dnf5 install .*\bgtk3\b.*\bnss\b' "$REPO/build_files/build.sh"
+  check "launcher project present" test -f "$REPO/launcher/package.json"
+  check "tests dir has no placeholder tests" test ! -e "$REPO/tests/placeholder"
+  check "Containerfile builds launcher in a node stage" grep -q 'AS launcher' "$REPO/Containerfile"
+  check "Containerfile copies linux-unpacked" grep -q 'linux-unpacked' "$REPO/Containerfile"
+  check "build.sh sets chrome-sandbox setuid" grep -q 'chmod 4755 /usr/lib/atrium/launcher/chrome-sandbox' "$REPO/build_files/build.sh"
+fi
 
 # --- Task 6: return to gaming --------------------------------------------------
 RTG=/usr/share/applications/atrium-return-to-gaming.desktop
@@ -119,6 +144,27 @@ else
   check "nvidia build script present" test -x "$REPO/build_files/nvidia.sh"
   check "nvidia build keeps 32-bit libs" grep -q 'MULTILIB=1' "$REPO/build_files/nvidia.sh"
   check "workflow resolves akmods tag" grep -q 'ostree.linux' "$REPO/.github/workflows/build.yml"
+fi
+
+# --- OS updates -------------------------------------------------------------------
+check "update-root executable" test -x "$(r /usr/libexec/atrium/update-root)"
+check "atrium-update executable" test -x "$(r /usr/bin/atrium-update)"
+check "update polkit action installed" test -f "$(r /usr/share/polkit-1/actions/org.atriumos.update.policy)"
+check "update polkit lets the active user update" grep -q "<allow_active>yes</allow_active>" "$(r /usr/share/polkit-1/actions/org.atriumos.update.policy)"
+check "update service unit" test -f "$(r /usr/lib/systemd/system/atrium-update.service)"
+check "update timer unit" test -f "$(r /usr/lib/systemd/system/atrium-update.timer)"
+check "update-root never applies" bash -c "! grep -q -- '--apply' '$(r /usr/libexec/atrium/update-root)'"
+if in_image; then
+  # shellcheck disable=SC2016  # expanded by the inner bash, on purpose
+  check "bootc auto-apply timer is masked" bash -c '[[ $(systemctl is-enabled bootc-fetch-apply-updates.timer) == masked ]]'
+  # shellcheck disable=SC2016  # expanded by the inner bash, on purpose
+  check "atrium-update timer enabled" bash -c '[[ $(systemctl is-enabled atrium-update.timer) == enabled ]]'
+else
+  check "build.sh masks the bootc auto-apply timer" grep -q 'systemctl mask bootc-fetch-apply-updates.timer' "$REPO/build_files/build.sh"
+  check "build.sh enables the update timer" grep -q 'systemctl enable atrium-update.timer' "$REPO/build_files/build.sh"
+  check "workflow labels image version" grep -q 'org.opencontainers.image.version=' "$REPO/.github/workflows/build.yml"
+  check "workflow labels image revision" grep -q 'org.opencontainers.image.revision=' "$REPO/.github/workflows/build.yml"
+  check "both builds carry the labels" bash -c "[[ \$(grep -c 'image.version=' '$REPO/.github/workflows/build.yml') -ge 2 ]]"
 fi
 
 # --- Branding (os-release) ---------------------------------------------------------

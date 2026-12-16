@@ -22,7 +22,10 @@ jobs:
         # and break `apt-get update`; this job needs nothing from it.
         run: |
           grep -rl packages.microsoft.com /etc/apt/sources.list.d/ | xargs -r sudo rm -f
-          sudo apt-get update && sudo apt-get install -y bats shellcheck desktop-file-utils python3-pytest python3-pygame
+          sudo apt-get update && sudo apt-get install -y bats shellcheck desktop-file-utils
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Local checks
         run: tests/run-local.sh
 
@@ -41,9 +44,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Compute image version
+        id: ver
+        run: echo "version=$(date -u +%Y%m%d).${GITHUB_SHA::7}" | tee -a "$GITHUB_OUTPUT"
       - name: Build standard image
         run: |
           podman build \
+            --label org.opencontainers.image.version=${{ steps.ver.outputs.version }} \
+            --label org.opencontainers.image.revision=$GITHUB_SHA \
             --build-arg BASE_IMAGE=ghcr.io/ublue-os/kinoite-main:latest \
             --build-arg VARIANT=standard \
             -t localhost/atriumos:test .
@@ -60,6 +68,8 @@ jobs:
         if: matrix.variant == 'nvidia'
         run: |
           podman build -f Containerfile.nvidia \
+            --label org.opencontainers.image.version=${{ steps.ver.outputs.version }} \
+            --label org.opencontainers.image.revision=$GITHUB_SHA \
             --build-arg BASE=localhost/atriumos:test \
             --build-arg AKMODS_TAG=${{ steps.akmods.outputs.tag }} \
             -t localhost/atriumos-nvidia:test .

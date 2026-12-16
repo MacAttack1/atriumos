@@ -12,9 +12,10 @@ if compgen -G "tests/*.bats" >/dev/null; then
   bats tests/*.bats
 fi
 
-if [[ -d tests/placeholder ]]; then
-  echo "== pytest"
-  PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q -p no:cacheprovider tests/placeholder
+if [[ -d launcher ]]; then
+  echo "== launcher (npm ci, test)"
+  npm --prefix launcher ci
+  npm --prefix launcher test
 fi
 
 mapfile -t desktops < <(find system_files -name '*.desktop' -type f)

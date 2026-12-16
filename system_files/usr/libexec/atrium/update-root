@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# update-root status|check|download
+# OS updates through bootc. Runs as root via pkexec (see org.atriumos.update).
+# Never applies an update: `download` only stages it, and it takes effect on the
+# next restart, which the user chooses.
+# Exit codes: 0 ok, 2 bad argument, 3 another update operation is running,
+# 124 bootc took too long and was stopped, anything else is bootc's own exit
+# code (its stderr passes through).
+# The time limits live here, not in the launcher: pkexec runs this as root, so
+# the unprivileged caller can't signal it, and a stuck bootc would hold the
+# lock forever.
+set -euo pipefail
+
+verb="${1:-}"
+bootc="${ATRIUM_BOOTC:-bootc}"
+
+case "$verb" in
+  status|check|download) ;;
+  *) echo "usage: update-root status|check|download" >&2; exit 2 ;;
+esac
+
+# One operation at a time: a manual check must not collide with the timer's download.
+exec 9>"${ATRIUM_UPDATE_LOCK:-/run/atrium-update.lock}"
+if ! flock -n 9; then
+  echo "update already in progress" >&2
+  exit 3
+fi
+
+# Seconds per step; ATRIUM_UPDATE_TIMEOUT (tests only: pkexec scrubs the environment) overrides all.
+limit() { echo "${ATRIUM_UPDATE_TIMEOUT:-$1}"; }
+
+case "$verb" in
+  check)    timeout -k 30 "$(limit 120)" "$bootc" upgrade --check --quiet ;;
+  download) timeout -k 30 "$(limit 1800)" "$bootc" upgrade --quiet ;;
+esac
+
+exec timeout -k 30 "$(limit 30)" "$bootc" status --json

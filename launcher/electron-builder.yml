@@ -1,0 +1,10 @@
+appId: os.atrium.launcher
+productName: atrium-launcher
+directories:
+  output: dist
+files:
+  - out/**
+  - package.json
+linux:
+  target: dir
+  executableName: atrium-launcher

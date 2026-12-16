@@ -1,0 +1,126 @@
+# Phase 2: decisions made during the build, and deferred items
+
+Recorded while building Plan 2 (launcher core, Steam, OS updates). Each decision ends with what it costs if it was wrong.
+
+## Open: fix before merge
+
+- **N1:** while Steam's one-time sign-in window is showing, the launcher's backup controller input (the browser Gamepad API) may act on the same button presses as Steam's login. On a device with installed games, that can open a game page or start a game behind the login. Small fix: ignore launcher input while Connect Steam is in progress.
+
+## Decisions (in order)
+
+- Ruling: R1 move CI `actions/setup-node@v4` (node 22) + launcher tests into Task 1 instead of Task 12 — run-local.sh calls npm from Task 1 on and CI runs run-local — cost if wrong: none (T12 then only verifies).
+- Ruling: R2 in Containerfile, `COPY --from=launcher` comes before `RUN build.sh` so the chrome-sandbox setuid chmod in build.sh sees the file — cost if wrong: sandbox not setuid → Electron refuses to start; smoke catches it.
+- Ruling: R3 pushing to the plan branch atriumos-phase2-launcher-core (user-owned feature branch, not main) is allowed for CI verification; merging to main stays the user's call.
+- Task 1: ⚠️3 file:// module script under CSP — Ruling: standard Electron loadFile + Vite base "./" pattern; confirmed only on device (phase 2 checklist item 1) — cost if wrong: blank window, caught on first boot
+- Task 2: ⚠️ renderer can't see window.atrium type — Ruling: real but not needed until UI; Task 9 dispatch must add a renderer-visible global d.ts (window.atrium: AtriumApi) — cost if wrong: Task 9 type errors, caught by its typecheck
+- Task 4: Ruling: startHidden returns Promise<void> (brief said void) — it must await state(); callers ignore/await — cost if wrong: none
+- Task 5: ⚠️ real xprop vs live gamescope — Ruling: device-level; covered by phase 2 checklist items 5–6 — cost if wrong: overlay/focus misbehaves on device, fixed after hardware test
+- Task 6: Ruling: InputPlumber.onAction returns Promise<unsubscribe> (must read DBusDevices); Task 8 must await it after connect() — cost if wrong: none
+- Task 7: Ruling: power profile via the PPD D-Bus API with busctl (org.freedesktop.UPower.PowerProfiles ActiveProfile), which both tuned-ppd and power-profiles-daemon implement, instead of powerprofilesctl — cost if wrong: profile switch fails on device; checklist item 8 catches it
+- Task 8: Ruling: Steam sign-in window must be shown over the launcher — connectSteam = steam.connect(), poll gamescope.findWindowByClass("steam") (≤30 s) → focusWindow(id); poll steam.state().signedIn every 2 s (≤10 min) → clearFocusWindow + focusLauncher + steam.startHidden(). Plan omitted this; without it Steam's login sits behind the launcher (base layer = 769) — cost if wrong: sign-in invisible on device
+- Task 8: Ruling: add IPC channel + AtriumApi.resume() → SessionController.resume() (overlay→inGame) — Resume button in the in-game panel is an accept in the UI, which the controller can't infer; corrected my earlier 'no new channels' dispatch line — cost if wrong: none
+- Task 8: ⚠️ renderer and controller both get home/back in overlay — Ruling: controller owns overlay transitions; Task 9 renderer must ignore home/back/accept-as-navigation side effects while session is overlay except its own panel focus, and call resume() for Resume — carried to Task 9 dispatch — cost if wrong: double navigation on Home in-game
+- Task 8: Ruling: connectSteam finally skips launcher refocus when a game session started during sign-in (implementer deviation from 'always refocus') — avoids stealing focus from a running game — cost if wrong: none (launch is only allowed from home anyway)
+- Task 9: Ruling: add `typecheck` (tsc -p tsconfig.json --noEmit) to launcher `npm test` now that the renderer grows (Task 1 minor #4 promoted) — cost if wrong: none
+- Task 9: Ruling: accept added release() IPC (renderer is sandboxed; Settings needs the release-file version) — cost if wrong: none
+- Task 9: Ruling: accept subscribe-then-fetch session sync with IPC channel getSession (session is the push channel) — no missed events — cost if wrong: none
+- Task 10: ⚠️ ATRIUM_DISPLAY :0 vs real Xwayland display — Ruling: autologin session has no other X server so gamescope's first Xwayland is :0; a wrong value only leaves the watchdog inert (safe); device check added to phase 2 checklist — cost if wrong: hang detection inactive
+- Task 12: Ruling: blocking set for Phase 2 = handheld items 1–15 (updates included — the user explicitly asked for them) + 16, 17, 20; items 18 and 19 informational — cost if wrong: Phase 2 closes with a known-broken non-blocking item
+- Final: Ruling: C1 — resolve the Steam root lazily on every library()/steamState() call and during connectSteam polling; renderer re-reads library after sign-in — cost if wrong: none
+- Final: Ruling: I1 — InputPlumber re-discovers composite devices (poll every 5 s and on D-Bus NameOwnerChanged) and (re)subscribes; setMode applies only to watched devices and is re-applied to new ones — cost if wrong: late pads need a launcher restart
+- Final: Ruling: I2 — all controller transitions go through one serial queue; in inGame, InputPlumber `home` or `quick` events move to overlay (quick also asks the renderer to open the Quick Menu via a session flag); Guide during launching resets mode to pass — cost if wrong: in-game input stuck until Home
+- Final: Ruling: I3 — the session ends only after 3 consecutive polls where xprop SUCCEEDED and the app was absent; failed/timed-out polls don't count — cost if wrong: up to ~3 s delay returning Home
+- Final: Ruling: I4 — after the 90 s launch timeout the launcher shows Home (Review Focus 4 literal) but keeps watching that appId for 10 min; if its window appears → inGame — cost if wrong: late games still orphaned after 10 min
+- Final: Ruling: I5 — window loads first; services start in parallel; D-Bus connect/introspection gets a 5 s timeout; tick interval installed before input setup; bus 'error' handler logs instead of crashing — cost if wrong: none
+- Final: Ruling: I6 — atrium-launcher wrapper (inside gamescope) writes its $DISPLAY to $XDG_RUNTIME_DIR/atrium/gamescope-display; watchdog reads it (fallback :0); no success within 90 s of start counts as a hang (record + kill) so "2 hangs → Desktop" applies; every kill logged via logger -t atrium-watchdog — cost if wrong: a very slow first gamescope start (>90 s) is killed once
+- Final: Ruling: I7 — Restart / Shut Down / Switch to Desktop need a second confirm (A confirms, B cancels); over a running game the confirm warns about unsaved progress — cost if wrong: one extra press
+- Final: Ruling: I8 — during Steam sign-in InputPlumber goes to pass with Guide as activation; Guide (or 10 min timeout) cancels sign-in → clearFocusWindow + focusLauncher + mode all — cost if wrong: controller may not drive Steam's login (keyboard/touch still work)
+- Final: Ruling: accept fix-wave deviations — wireServices synchronous before loadFile (I5); InputPlumber input not forwarded to renderer while launching/inGame (I2, avoids closing the just-opened Quick Menu); one test reordered for the serial queue; ATRIUM_ELECTRON override in the user-level wrapper (I6 testability, not privileged) — cost if wrong: none
+- Final: Ruling: N1 (Important, conditional) — while Steam's sign-in window is up the launcher's Gamepad-API fallback may act on the same presses (could open a game page / launch behind the login) — NOT fixed: no second fix wave; surfaced to the owner as must-fix before merge (small change: ignore renderer input while connectSteam is pending) — cost if wrong: stray launches during first sign-in
+
+## Deferred minor items
+
+- Task 1: minor (deferred): no .containerignore — local launcher/node_modules,dist,out sent to build context
+- Task 1: minor (deferred): node:22 floating Docker Hub tag (rate limits)
+- Task 1: minor (deferred): CI checks job downloads Electron binary needlessly (ELECTRON_SKIP_BINARY_DOWNLOAD)
+- Task 1: minor (deferred): no typecheck script for renderer/tests
+- Task 1: minor (deferred): @types/node ^22 vs Electron 45 embedded Node
+- Task 1: minor (deferred): stale python entries in .gitignore
+- Task 1: minor (deferred): smoke.test.ts asserts only a constant (replace when App gets real tests)
+- Task 1: minor (deferred): npm run dev doesn't launch Electron
+- Task 1: minor (deferred): ldd smoke uses `|| true` — an ldd failure with no "not found" text passes silently
+- Task 1: minor (deferred): ldd can't see dlopen-only libs (libEGL/libGLESv2/libdbusmenu) — rely on base + device test
+- Task 2: minor (deferred): preload inlined channel names can drift from IPC (add `satisfies typeof IPC`)
+- Task 2: minor (deferred): exec maps maxBuffer kill to 124 like a timeout
+- Task 2: minor (deferred): exec timeout uses SIGTERM; a child trapping SIGTERM outlives the timeout (use SIGKILL)
+- Task 2: minor (deferred): IPC test partly tautological / magic length 15
+- Task 3: minor (deferred): invisible BOM literal in vdf.ts source
+- Task 3: minor (deferred): `__proto__` key in a vdf file sets prototype; vdfGet `in` matches inherited props
+- Task 3: minor (deferred): if libraryfolders.vdf lists only missing paths, root steamapps isn't scanned
+- Task 3: minor (deferred): art lookup is serial per game (slow for very large libraries)
+- Task 3: minor (deferred): tests miss dedupe, logo.png lookup, manifest lacking StateFlags/appid
+- Task 3: minor (deferred): regression test timeouts can't interrupt a synchronous loop (a regression would hang the worker, not fail fast)
+- Task 4: minor (deferred): client.ts:176 and 178, with the rethrow at 108. `defaultKill` rethrows any non-ESRCH error such as EPERM. One failing PID aborts the loop in `closeGame`, so the remain
+- Task 4: minor (deferred): client.ts:152-171 and 196-212. The "readdir `/proc`, filter numeric names, read a file, skip unreadable" scan is written twice. A small `scanProc(file, predicate)` hel
+- Task 4: minor (deferred): client.ts:89. `child.on("error", () => {})` swallows spawn failures silently, for example a missing `steam` binary. This is acceptable for a detached fire-and-forget s
+- Task 4: minor (deferred): client.ts:133-137. Two overlapping `startHidden` calls can both pass the `running` check and spawn twice, because Steam takes time to appear in `/proc`. The caller sho
+- Task 4: minor (deferred): Test gaps: the default `spawnDetached` and the default ESRCH-swallowing `kill` have no test. A small test could use `process.kill` on a dead PID, or a spawn of `true`.
+- Task 4: minor (deferred): build.sh:35. The first `dnf5 install -y steam` prints a failure to the build log before the fallback runs, which can look like a build error. The comment explains it, 
+- Task 4: minor (deferred): smoke.sh:389. The root-mode regex `dnf5 install .*\bsteam\b` is loose. It also matches a comment or an unrelated line. It is the same pattern as the other packages, so
+- Task 5: minor (deferred): gamescope.ts:124-131: `findWindowByClass` runs one `xprop` per window, sequentially. Each call is bounded at 2 s, so a hung X server with N windows could take N × 2 s
+- Task 5: minor (deferred): gamescope.test.ts:214: the timeout case is simulated as `{code: 124}`, which matches `exec.ts`, but nothing in the test ties the 124 to the real `Runner`. This is harm
+- Task 5: minor (deferred): gamescope.test.ts: `-display` is only tested on `focusLauncher`. It is covered once centrally, so adding it for the read path (`-display :1 -root GAMESCOPE_FOCUSABLE_A
+- Task 5: minor (deferred): gamescope.ts:112: the filter silently drops non-numeric tokens, so a partially garbled value yields a partial list instead of `[]`. This is an acceptable lenient parse
+- Task 6: minor (deferred): inputplumber.ts:3396-3400, chord reorder and drop.
+- Task 6: minor (deferred): useInput.ts:3491-3494, keyboard auto-repeat. `keydown` does not check `e.repeat`, so a held Enter or Escape repeats `accept` or `back`. The gamepad is edge-triggered a
+- Task 6: minor (deferred): inputplumber.ts:3380-3382 and 3422-3424, silently swallowed errors. A failed `setMode` or a failed target subscription leaves no trace, and `setMode` returns nothing. 
+- Task 6: minor (deferred): inputplumber.ts:3347 and 3354, dead state. `connected` is written but never read, and `devices()` and `onAction` do not use it.
+- Task 6: minor (deferred): useInput.ts:3489 and global.d.ts. `window.atrium.onInput` is called unguarded, so a plain browser or vite-dev load throws. The `Window.atrium` declaration also duplica
+- Task 6: minor (deferred): useInput.ts:3497-3525, first-press double input. Before the first IPC event arrives, a press seen by both IPC and the Gamepad API can fire twice, since the 16 ms poll 
+- Task 6: minor (deferred): Tests. There is no test for a stick direction change firing immediately, and the stick repeat boundary (220 ms) is asserted loosely. There is no test that unsubscribe 
+- Task 7: minor (deferred): system.ts:148-155, `setBrightness(NaN)` and `setVolume(NaN)` pass NaN through `Math.min/max` and emit `NaN%` / `NaN`. The command fails harmlessly, but guard with `Num
+- Task 7: minor (deferred): system.ts:144-164, setters and `power()` reuse the 3000 ms status timeout. `atrium-session-select desktop` goes through pkexec and may need longer, and a timeout kill 
+- Task 7: minor (deferred): system.ts:68, the local `unescape` shadows the deprecated global `unescape`. Rename it, for example `unescapeTerse`.
+- Task 7: minor (deferred): Test gaps: multiple supplies (first Battery wins, non-Battery skipped before it) is not asserted. A single `Battery` supply with `capacity` missing or out of range (e.
+- Task 7: minor (deferred): non-root ActiveProfile set over system bus depends on PPD/polkit policy — live check on device (checklist item 8)
+- Task 8: minor (deferred): side-effect calls of fast successive transitions not serialized (home→back ordering of setMode/showOverlay)
+- Task 8: minor (deferred): system-bus connection not disconnected when InputPlumber.connect() is false
+- Task 8: minor (deferred): dead code in controller.test mk helper
+- Task 8: minor (deferred): wire.test title claims controller reaction but asserts renderer only
+- Task 8: minor (deferred): no IPC-level test for launch() ignored when not home
+- Task 8: minor (deferred): original tick race has no test that failed on old code (guard test covers the fix)
+- Task 8: minor (deferred): steam.startHidden now awaited before tick interval install
+- Task 8: minor (deferred): connecting flag cleared before focus-restore awaits (brief overlap possible)
+- Task 8: minor (deferred): reset throwing in closeGame finally masks original error
+- Task 9: minor (deferred): **Power actions run on a single press with no confirm** (`QuickMenu.tsx:1741-1744`). A stray A press on Shut Down or Restart acts at once. Consider a confirm step. Not
+- Task 9: minor (deferred): **Global keys are taken before the view when the keyboard is open** (`App.tsx:311-322`). `tabPrev`, `tabNext`, `home` and `quick` pre-empt the on-screen keyboard, so L
+- Task 9: minor (deferred): **CSP `img-src https:` is broader than needed** (`index.html`). Narrow it to `'self' file: data:` unless remote art is really loaded.
+- Task 9: minor (deferred): **Missing tests:** the 5 s system poll, `system()` on Quick Menu open, and `library()` on mount have no explicit assertions. The poll-skip while `inGame` is also untes
+- Task 9: minor (deferred): **Library is not re-read after sign-in** (`App.tsx:290`). The ruling only requires `steamState()` after `connectSteam()`, so this is consistent. It may be worth a libr
+- Task 9: minor (deferred): **Fixed 6-column Library grid** (the implementer's concern 3): fine at the rem scale for 16:10 and 16:9, but cards get small in narrow windows. Not a defect for this d
+- Task 10: minor (deferred): gamescope-watchdog:59: `timeout` is used without `-k`. A probe that ignores SIGTERM (xprop stuck in uninterruptible I/O) would block the loop, and the watchdog would n
+- Task 10: minor (deferred): gamescope-watchdog:66-67 and the session's `>/dev/null 2>&1`: the kill is silent. Log it (`logger -t atrium-watchdog "gamescope unresponsive, killing $pid"`), otherwis
+- Task 10: minor (deferred): tests/gamescope_watchdog.bats:87-92: the fake xprop's `sleep 10` survives `timeout`'s SIGTERM of the wrapper script. Orphan `sleep 10` processes pile up and hold bats'
+- Task 10: minor (deferred): Test strength:
+- Task 10: minor (deferred): tests/smoke.sh:+2: the `-e` check greps the script text with a hard-coded argument string, so reformatting the argument line breaks it. It is acceptable as a smoke che
+- Task 10: minor (deferred): hang window has no lower bound (clock step-back makes future entries count)
+- Task 10: minor (deferred): "keeps at most 3" test doesn't check the oldest entry was dropped
+- Task 10: minor (deferred) — FLAG FOR FINAL REVIEW (possible user-visible stuck state): gamescope that hangs before its first successful xprop is never killed (watchdog never arms) → black screen until reboot; consider a startup grace (no success within ~90 s → kill)
+- Task 11: minor (deferred): **launcher/src/main/updates/updates.ts:291 + exec.ts (timeout under pkexec).** pkexec execs update-root with real uid 0. When execFile's 15-min timeout fires, its SIGT
+- Task 11: minor (deferred): **launcher/src/renderer/views/Settings.tsx:737,776 (button hidden while busy).** While `updateBusy`, `action` is null and the button disappears, but the grid keeps its
+- Task 11: minor (deferred): **Settings.tsx:708 (error wording).** Every `error` reads "Couldn't check for updates: …", including a failed *download*. Saying "Couldn't download the update" when 
+- Task 11: minor (deferred): **atrium-update.service (lock collision).** When the timer runs while a manual check holds the lock, update-root exits 3 and the unit is logged as failed every time.
+- Task 11: minor (deferred): **wire.ts:402 (reboot result ignored).** `restartToUpdate` ignores the Runner result. If `systemctl reboot` fails (for example, logind refuses), the renderer is never 
+- Task 11: minor (deferred): **wire.ts:401 (changelog arguments not validated).** The `from`/`to` arguments from the renderer go into the GitHub URL path unchecked. The host is fixed, so the risk 
+- Task 11: minor (deferred): **Missing tests.**
+- Task 12: minor (deferred): item 18 'record it' doesn't say which results-cell mark to use
+- Final: minor (deferred): no on-screen 'press Home to cancel' hint during Steam sign-in (I8)
+- Final: minor (deferred): N2 game launched before InputPlumber attaches starts with ALL mode (Guide recovers)
+- Final: minor (deferred): N3 InputPlumber slower than 5 s at boot is never retried for that launcher run
+- Final: minor (deferred): N4 update killed by -k 30 shows "exit 137" instead of "took too long"
+- Final: minor (deferred): N5 renderer crash loop reloads every second with no backoff
+- Final: minor (deferred): N6 one stuck device subscribe delays InputPlumber queue 5–10 s per scan
+- Final: minor (deferred): I1 hardening — re-apply mode to every watched device on each scan (path reuse after resume)
+- Final: minor (deferred): Settings "Restart to update" is one press (no confirm)
+- Final: minor (deferred): 30 min download limit can stop a slow download (retries resume)
+- Final: minor (deferred): M1 no in-game panel without InputPlumber; M4 Wi-Fi tile follows connection not radio; M5 no-gamescope launches wait 90 s; M7 preload channel list not type-checked against IPC

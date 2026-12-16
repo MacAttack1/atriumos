@@ -1,0 +1,11 @@
+[Unit]
+Description=AtriumOS: look for OS updates in the background
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=6h
+RandomizedDelaySec=30m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

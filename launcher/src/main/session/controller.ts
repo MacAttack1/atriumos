@@ -1,0 +1,262 @@
+import type { Game, SessionState, InputAction } from "../../shared/types";
+import type { Gamescope } from "../gamescope/gamescope";
+import type { InputPlumber } from "../input/inputplumber";
+import type { SteamClient } from "../steam/client";
+
+export interface ControllerDeps {
+  gamescope: Gamescope;
+  input: InputPlumber | null;
+  steam: SteamClient;
+  windowId: number;
+  now: () => number;
+  emit: (s: SessionState) => void;
+  pollMs?: number;
+  launchTimeoutMs?: number;
+}
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** Successful polls in a row without the game's window before a running session ends. */
+const ABSENT_POLLS_TO_END = 3;
+/** After a launch times out, how long its window is still looked for (first-run shader caches, Proton set-up). */
+const LATE_WINDOW_MS = 10 * 60_000;
+
+/** State machine: home | launching | inGame | overlay. */
+export class SessionController {
+  state: SessionState = { kind: "home" };
+  readonly pollMs: number;
+  private readonly launchTimeoutMs: number;
+  private appId: string | null = null;
+  private connecting = false;
+  private ticking = false;
+  /** A launch that timed out: if its window appears within the watch, the session adopts it. */
+  private late: { appId: string; gameId: string; until: number } | null = null;
+  private absentPolls = 0;
+  /** Set while Steam's sign-in window is up: cancels it. */
+  private cancelSignIn: (() => void) | null = null; // successful polls in a row where the running game's window was missing
+  private modal = false; // a renderer modal (Quick Menu) is open over the overlay panel
+  private token = 0; // bumped on every launch/reset; stale async steps bail out
+  /** Every transition's side effects (InputPlumber mode, gamescope properties) run one transition at a time. */
+  private queue: Promise<void> = Promise.resolve();
+
+  constructor(private readonly d: ControllerDeps) {
+    this.pollMs = d.pollMs ?? 1000;
+    this.launchTimeoutMs = d.launchTimeoutMs ?? 90000;
+  }
+
+  /** InputPlumber connects after the window is up (wire start); until then input is null. */
+  attachInput(input: InputPlumber): void {
+    this.d.input = input;
+  }
+
+  private set(s: SessionState): void {
+    if (s.kind !== "overlay") this.modal = false;
+    this.state = s;
+    this.d.emit(s);
+  }
+
+  /**
+   * Queues a transition's side effects behind every earlier transition's, so fast presses (a Home
+   * double-tap) can never interleave their D-Bus and X property writes: the last transition's
+   * effects always land last. Steps stop early once the session they belong to has ended (token).
+   */
+  private effects(tok: number, steps: Array<() => Promise<unknown> | undefined>): Promise<void> {
+    const run = async () => {
+      for (const step of steps) {
+        if (tok !== this.token) return;
+        await step();
+      }
+    };
+    const p = this.queue.then(run, run);
+    this.queue = p.catch(() => {});
+    return p;
+  }
+
+  async launch(game: Game): Promise<void> {
+    if (this.state.kind !== "home") return;
+    const tok = ++this.token;
+    this.appId = game.appId;
+    this.late = null;
+    this.set({ kind: "launching", gameId: game.id, since: this.d.now() });
+    this.d.steam.launch(game.appId);
+    await this.effects(tok, [
+      () => this.d.input?.setMode("pass"),
+      () => this.d.gamescope.showOverlay(this.d.windowId, false),
+      () => this.d.gamescope.focusApp(Number(game.appId)),
+    ]);
+  }
+
+  /**
+   * Input from InputPlumber. In a game the device is in pass mode with Guide as its activation:
+   * pressing Guide switches the device to ALL by itself, so a Guide press (home, or the Guide+A
+   * quick chord) must always end somewhere the launcher can be driven, or back in pass mode.
+   */
+  async onInput(a: InputAction): Promise<void> {
+    const s = this.state;
+    const guide = a === "home" || a === "quick";
+    if (this.cancelSignIn && guide) {
+      this.cancelSignIn();
+      return;
+    }
+    if (s.kind === "inGame" && guide) {
+      const tok = this.token;
+      this.set(a === "quick" ? { kind: "overlay", gameId: s.gameId, quick: true } : { kind: "overlay", gameId: s.gameId });
+      await this.effects(tok, [
+        () => this.d.input?.setMode("all"),
+        () => this.d.gamescope.showOverlay(this.d.windowId, true),
+      ]);
+    } else if (s.kind === "launching" && guide) {
+      // Nothing to show yet: give the starting game its controller back.
+      await this.effects(this.token, [() => this.d.input?.setMode("pass")]);
+    } else if (s.kind === "overlay" && (a === "home" || (a === "back" && !this.modal))) {
+      await this.resume();
+    }
+  }
+
+  /**
+   * The renderer reports a modal (the Quick Menu) open over the overlay panel. While it is open,
+   * `back` belongs to the renderer (it closes the modal); `home` still returns to the game.
+   * Ignored outside the overlay, and cleared whenever the session leaves it.
+   */
+  setModal(open: boolean): void {
+    this.modal = open && this.state.kind === "overlay";
+  }
+
+  /** Leaves the overlay and returns to the running game. No-op elsewhere. */
+  async resume(): Promise<void> {
+    const s = this.state;
+    if (s.kind !== "overlay") return;
+    const tok = this.token;
+    this.set({ kind: "inGame", gameId: s.gameId });
+    await this.effects(tok, [
+      () => this.d.input?.setMode("pass"),
+      () => this.d.gamescope.showOverlay(this.d.windowId, false),
+    ]);
+  }
+
+  async tick(): Promise<void> {
+    if (this.ticking) return;
+    this.ticking = true;
+    try {
+      const s = this.state;
+      const appId = this.appId;
+      const tok = this.token;
+      if (s.kind === "home") { await this.watchLate(); return; }
+      if (appId === null) return;
+      const apps = await this.d.gamescope.focusableApps();
+      if (tok !== this.token || this.state !== s) return; // session changed during the poll
+      // null: the read failed or timed out, which says nothing about the game. It neither counts nor clears.
+      const present = apps === null ? null : apps.includes(Number(appId));
+      if (s.kind === "launching") {
+        if (present) { this.absentPolls = 0; this.set({ kind: "inGame", gameId: s.gameId }); }
+        else if (this.d.now() - s.since >= this.launchTimeoutMs) {
+          // Home shows now, but the game may still be starting: keep looking for its window.
+          this.late = { appId, gameId: s.gameId, until: this.d.now() + LATE_WINDOW_MS };
+          await this.reset();
+        }
+      } else if (present === true) {
+        this.absentPolls = 0;
+      } else if (present === false && ++this.absentPolls >= ABSENT_POLLS_TO_END) {
+        await this.reset();
+      }
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  /** At home: adopts the window of a launch that timed out, if it appears within the watch. */
+  private async watchLate(): Promise<void> {
+    const late = this.late;
+    if (!late || this.connecting) return;
+    if (this.d.now() > late.until) { this.late = null; return; }
+    const tok = this.token;
+    const apps = await this.d.gamescope.focusableApps();
+    if (tok !== this.token || this.state.kind !== "home" || this.late !== late) return;
+    if (!apps?.includes(Number(late.appId))) return;
+    this.late = null;
+    const t = ++this.token;
+    this.appId = late.appId;
+    this.absentPolls = 0;
+    this.set({ kind: "inGame", gameId: late.gameId });
+    await this.effects(t, [
+      () => this.d.input?.setMode("pass"),
+      () => this.d.gamescope.showOverlay(this.d.windowId, false),
+      () => this.d.gamescope.focusApp(Number(late.appId)),
+    ]);
+  }
+
+  async closeGame(): Promise<void> {
+    const appId = this.appId;
+    if (appId === null || this.state.kind === "home") return;
+    const tok = this.token;
+    try {
+      await this.d.steam.closeGame(appId);
+    } finally {
+      if (tok === this.token) await this.reset();
+    }
+  }
+
+  private async reset(): Promise<void> {
+    this.token++;
+    this.absentPolls = 0;
+    const tok = this.token;
+    this.appId = null;
+    this.set({ kind: "home" });
+    await this.effects(tok, [
+      () => this.d.gamescope.focusLauncher(),
+      () => this.d.gamescope.showOverlay(this.d.windowId, false),
+      () => this.d.input?.setMode("all"),
+    ]);
+  }
+
+  /**
+   * Shows Steam's sign-in above the launcher, then always restores the launcher. Home only.
+   * While Steam's window is up the controller drives it (pass mode, Guide as the activation);
+   * Guide cancels the sign-in, as does the 10 minute limit.
+   */
+  async connectSteam(): Promise<void> {
+    if (this.connecting || this.state.kind !== "home") return;
+    this.connecting = true;
+    const { gamescope, steam } = this.d;
+    let signedIn = false;
+    let cancelled = false;
+    let wake: (() => void) | null = null;
+    const wait = (ms: number) => new Promise<void>((r) => {
+      const h = setTimeout(() => { wake = null; r(); }, ms);
+      wake = () => { clearTimeout(h); wake = null; r(); };
+    });
+    let shown = false;
+    try {
+      steam.connect();
+      let found = false;
+      for (let t = 0; t < 30_000 && !found; t += 1000) {
+        const id = await gamescope.findWindowByClass("steam");
+        if (id !== null) {
+          await gamescope.focusWindow(id);
+          found = true;
+        } else await sleep(1000);
+      }
+      if (found) {
+        shown = true;
+        this.cancelSignIn = () => { cancelled = true; wake?.(); };
+        await this.effects(this.token, [() => this.d.input?.setMode("pass")]);
+        for (let t = 0; t < 600_000 && !signedIn && !cancelled; t += 2000) {
+          signedIn = (await steam.state()).signedIn;
+          if (!signedIn && !cancelled) await wait(2000);
+        }
+      }
+    } finally {
+      this.cancelSignIn = null;
+      this.connecting = false;
+      try { await gamescope.clearFocusWindow(); } catch (e) { console.error("clearFocusWindow failed", e); }
+      // Do not steal focus from a game started while sign-in was open.
+      if (this.state.kind === "home") {
+        try { await gamescope.focusLauncher(); } catch (e) { console.error("focusLauncher failed", e); }
+        if (shown) {
+          try { await this.effects(this.token, [() => this.d.input?.setMode("all")]); } catch (e) { console.error("setMode failed", e); }
+        }
+      }
+    }
+    if (signedIn) await steam.startHidden();
+  }
+}

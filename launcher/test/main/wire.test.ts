@@ -1,0 +1,254 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { EventEmitter } from "node:events";
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { wireServices, type WireDeps } from "../../src/main/wire";
+import { IPC, type Game } from "../../src/shared/types";
+
+const game = (id: string): Game => ({ id: "steam:" + id, store: "steam", appId: id, title: id, installed: true, art: { portrait: "", hero: "" } });
+
+function mk(over: Partial<WireDeps> = {}, steamRoot = true) {
+  const handlers = new Map<string, (...a: any[]) => any>();
+  const sent: Array<[string, unknown]> = [];
+  const buf = Buffer.alloc(4); buf.writeUInt32LE(77);
+  const win = { webContents: { send: (c: string, v: unknown) => sent.push([c, v]) }, getNativeWindowHandle: () => buf };
+  const calls: string[][] = [];
+  const run = vi.fn(async (cmd: string, args: string[]) => { calls.push([cmd, ...args]); return { code: 1, stdout: "", stderr: "" }; });
+  const spawn = vi.fn();
+  const deps: WireDeps = {
+    ipcMain: { handle: (c, f) => { handlers.set(c, f); } }, run, homedir: "/home/u",
+    exists: (p) => steamRoot && p === "/home/u/.local/share/Steam", spawnDetached: spawn,
+    createBus: async () => { throw new Error("no dbus"); },
+    readGames: async () => [game("620"), game("10")],
+    setInterval: vi.fn(() => 1), clearInterval: vi.fn(), ...over,
+  };
+  return { handlers, sent, win, deps, calls, spawn };
+}
+
+describe("wireServices", () => {
+  it("registers a handler for every channel the preload invokes", async () => {
+    const m = mk(); await wireServices(m.win, m.deps);
+    const src = readFileSync(new URL("../../src/main/preload.ts", import.meta.url), "utf8");
+    const invoked = [...src.matchAll(/ipcRenderer\.invoke\(CH\.(\w+)/g)].map((x) => x[1]);
+    expect(invoked.length).toBeGreaterThan(10);
+    for (const ch of invoked) expect(m.handlers.has(ch), ch).toBe(true);
+    for (const ch of Object.values(IPC)) {
+      if (ch === "input" || ch === "session") continue;
+      expect(m.handlers.has(ch), ch).toBe(true);
+    }
+  });
+
+  it("release reads NAME/VERSION from the release file, null when missing", async () => {
+    const reads: string[] = [];
+    const m = mk({ readFile: async (p: string) => { reads.push(p); return "NAME=AtriumOS\nVERSION=0.1.0\n"; } });
+    await wireServices(m.win, m.deps);
+    expect(await m.handlers.get("release")!({})).toEqual({ name: "AtriumOS", version: "0.1.0" });
+    expect(reads).toEqual(["/usr/share/atriumos/release"]);
+    const m2 = mk({ readFile: async () => { throw new Error("ENOENT"); } });
+    await wireServices(m2.win, m2.deps);
+    expect(await m2.handlers.get("release")!({})).toBeNull();
+  });
+
+  it("getSession returns the controller state; quickMenu sets the overlay modal flag", async () => {
+    const m = mk(); const w = await wireServices(m.win, m.deps);
+    expect(await m.handlers.get("getSession")!({})).toEqual({ kind: "home" });
+    w.controller.state = { kind: "overlay", gameId: "steam:620" };
+    expect(await m.handlers.get("getSession")!({})).toEqual({ kind: "overlay", gameId: "steam:620" });
+    await m.handlers.get("quickMenu")!({}, true);
+    await w.controller.onInput("back");
+    expect(w.controller.state.kind).toBe("overlay");
+    await m.handlers.get("quickMenu")!({}, false);
+    await w.controller.onInput("back");
+    expect(w.controller.state.kind).toBe("inGame");
+  });
+
+  it("update channels run atrium-update, read the changelog, and restart with systemctl reboot", async () => {
+    const fetchJson = vi.fn(async () => ({ commits: [{ sha: "abcdef0123", commit: { message: "x\ny", author: { date: "d" } } }] }));
+    const m = mk({ fetchJson });
+    await wireServices(m.win, m.deps);
+    expect((await m.handlers.get("checkForUpdates")!({})).kind).toBe("error"); // fake runner exits 1
+    await m.handlers.get("downloadUpdate")!({});
+    await m.handlers.get("updateStatus")!({});
+    expect(m.calls).toEqual(expect.arrayContaining([["atrium-update", "check"], ["atrium-update", "download"], ["atrium-update", "status"]]));
+    expect(await m.handlers.get("changelog")!({}, "a1", "b2")).toEqual([{ sha: "abcdef0", title: "x", date: "d" }]);
+    expect(fetchJson).toHaveBeenCalledWith("https://api.github.com/repos/MacAttack1/atriumos/compare/a1...b2");
+    await m.handlers.get("restartToUpdate")!({});
+    expect(m.calls).toContainEqual(["systemctl", "reboot"]);
+  });
+
+  it("library is empty without a Steam root", async () => {
+    const m = mk({}, false); await wireServices(m.win, m.deps);
+    expect(await m.handlers.get("library")!({})).toEqual([]);
+  });
+
+  it("launch looks the game up (re-reading if missing) and forwards session state", async () => {
+    const m = mk(); const w = await wireServices(m.win, m.deps);
+    await m.handlers.get("launch")!({}, "steam:620");
+    expect(m.spawn).toHaveBeenCalledWith("steam", ["-silent", "steam://rungameid/620"]);
+    expect(m.sent[0][0]).toBe("session");
+    expect(w.controller.state.kind).toBe("launching");
+  });
+
+  it("unknown game launches nothing", async () => {
+    const m = mk(); await wireServices(m.win, m.deps);
+    await m.handlers.get("launch")!({}, "steam:999");
+    expect(m.spawn).not.toHaveBeenCalled();
+  });
+
+  it("start inits gamescope and polls at pollMs; no input without InputPlumber", async () => {
+    const m = mk(); const w = await wireServices(m.win, m.deps);
+    await w.start();
+    expect(m.calls.some((c) => c.includes("STEAM_GAME") && c.includes("77"))).toBe(true);
+    expect(m.deps.setInterval).toHaveBeenCalledWith(expect.any(Function), 1000);
+    w.stop(); expect(m.deps.clearInterval).toHaveBeenCalled();
+  });
+
+  it("a failing start step is logged and polling still starts", async () => {
+    const m = mk({ run: vi.fn(async () => { throw new Error("boom"); }) as never });
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const w = await wireServices(m.win, m.deps);
+    await w.start();
+    expect(err).toHaveBeenCalled();
+    expect(m.deps.setInterval).toHaveBeenCalledWith(expect.any(Function), 1000);
+    err.mockRestore();
+  });
+
+  it("forwards InputPlumber actions to the controller and the renderer", async () => {
+    const handlers: Array<(e: string, v: number) => void> = [];
+    const iface = { on: (_s: string, cb: any) => handlers.push(cb) };
+    const props = { Get: async () => ({ value: ["/t1"] }), Set: async () => {} };
+    const bus = { getProxyObject: async (_s: string, p: string) => ({
+      nodes: ["/org/shadowblip/InputPlumber/CompositeDevice0"],
+      getInterface: (n: string) => (n.endsWith("Properties") ? props : n.endsWith("DBusDevice") ? iface : { SetInterceptActivation: async () => {} }) }) };
+    const m = mk({ createBus: async () => bus as never }); const w = await wireServices(m.win, m.deps);
+    await w.start();
+    handlers[0]("ui_up", 1);
+    expect(m.sent).toContainEqual(["input", "up"]);
+  });
+
+  it("in game, input the controller acts on is not also sent to the renderer (quick would close the menu it opens)", async () => {
+    const handlers: Array<(e: string, v: number) => void> = [];
+    const iface = { on: (_s: string, cb: any) => handlers.push(cb) };
+    const props = { Get: async () => ({ value: ["/t1"] }), Set: async () => {} };
+    const bus = { getProxyObject: async (_s: string, _p: string) => ({
+      nodes: ["/org/shadowblip/InputPlumber/CompositeDevice0"],
+      getInterface: (n: string) => (n.endsWith("Properties") ? props : n.endsWith("DBusDevice") ? iface : { SetInterceptActivation: async () => {} }) }) };
+    const m = mk({ createBus: async () => bus as never }); const w = await wireServices(m.win, m.deps);
+    await w.start();
+    w.controller.state = { kind: "inGame", gameId: "steam:620" };
+    m.sent.length = 0;
+    handlers[0]("ui_quick", 1);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(m.sent).toContainEqual(["session", { kind: "overlay", gameId: "steam:620", quick: true }]);
+    expect(m.sent.filter(([c]) => c === "input")).toEqual([]);
+    w.stop();
+  });
+});
+
+describe("wireServices: Steam installed after the launcher started (fresh device)", () => {
+  const SIGNED_IN = '"users"\n{\n\t"76561198000000000"\n\t{\n\t\t"AccountName"\t"x"\n\t}\n}\n';
+  let home: string;
+  afterEach(() => { vi.useRealTimers(); if (home) rmSync(home, { recursive: true, force: true }); });
+
+  const signIn = () => {
+    mkdirSync(join(home, ".local/share/Steam/config"), { recursive: true });
+    writeFileSync(join(home, ".local/share/Steam/config/loginusers.vdf"), SIGNED_IN);
+  };
+  // `which steam` succeeds; gamescope lists window 5 whose class is steam.
+  const run = vi.fn(async (cmd: string, args: string[]) => {
+    if (cmd === "which") return { code: 0, stdout: "/usr/bin/steam\n", stderr: "" };
+    if (args.includes("GAMESCOPE_FOCUSABLE_WINDOWS")) return { code: 0, stdout: "GAMESCOPE_FOCUSABLE_WINDOWS(CARDINAL) = 5\n", stderr: "" };
+    if (args.includes("WM_CLASS")) return { code: 0, stdout: 'WM_CLASS(STRING) = "steamwebhelper", "steam"\n', stderr: "" };
+    return { code: 0, stdout: "", stderr: "" };
+  });
+
+  it("steamState and library see a Steam root created after start", async () => {
+    home = mkdtempSync(join(tmpdir(), "wire-home-"));
+    const readGames = vi.fn(async () => [game("620")]);
+    const m = mk({ homedir: home, exists: existsSync, readGames, run: run as never });
+    await wireServices(m.win, m.deps);
+    expect((await m.handlers.get("steamState")!({})).signedIn).toBe(false);
+    expect(await m.handlers.get("library")!({})).toEqual([]);
+    signIn();
+    expect((await m.handlers.get("steamState")!({})).signedIn).toBe(true);
+    expect(await m.handlers.get("library")!({})).toEqual([game("620")]);
+    expect(readGames).toHaveBeenCalledWith(join(home, ".local/share/Steam"));
+  });
+
+  it("connectSteam finishes when Steam is first installed and signed in during the poll", async () => {
+    home = mkdtempSync(join(tmpdir(), "wire-home-"));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const m = mk({ homedir: home, exists: existsSync, run: run as never });
+    await wireServices(m.win, m.deps);
+    let done = false;
+    const p = Promise.resolve(m.handlers.get("connectSteam")!({})).then(() => { done = true; });
+    // Real I/O (reading /proc and the home folder) runs between fake-timer steps.
+    // setInterval is not faked, so it gives a real pause.
+    const settle = () => new Promise<void>((r) => { const h = setInterval(() => { clearInterval(h); r(); }, 30); });
+    for (let i = 0; i < 5; i++) { await vi.advanceTimersByTimeAsync(2000); await settle(); }
+    expect(done).toBe(false);
+    signIn();
+    for (let i = 0; i < 5 && !done; i++) { await vi.advanceTimersByTimeAsync(2000); await settle(); }
+    await p;
+    expect(done).toBe(true);
+    expect(m.spawn).toHaveBeenCalledWith("steam", ["-silent"]);
+  });
+});
+
+describe("wireServices: a hung or broken D-Bus never blocks the launcher (I5)", () => {
+  afterEach(() => vi.useRealTimers());
+  const never = <T,>() => new Promise<T>(() => {});
+  // Only setTimeout is faked: start() also does real I/O (Steam state from /proc), given real pauses here.
+  const fakeTimeouts = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const pause = () => new Promise<void>((r) => { const h = setInterval(() => { clearInterval(h); r(); }, 30); });
+  const runFor = async (ms: number) => { for (let t = 0; t < ms; t += 500) { await pause(); await vi.advanceTimersByTimeAsync(500); } };
+
+  it("IPC handlers exist as soon as wireServices returns, before any D-Bus answer", () => {
+    const m = mk({ createBus: () => never() });
+    void wireServices(m.win, m.deps);
+    expect(m.handlers.has("library")).toBe(true);
+    expect(m.handlers.has("getSession")).toBe(true);
+  });
+
+  it("start installs the session tick before input setup, and a bus that never connects times out after 5 s", async () => {
+    fakeTimeouts();
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const m = mk({ createBus: () => never() });
+    const w = await wireServices(m.win, m.deps);
+    let started = false;
+    const p = w.start().then(() => { started = true; });
+    await pause();
+    expect(m.deps.setInterval).toHaveBeenCalledWith(expect.any(Function), 1000);
+    expect(started).toBe(false);
+    await runFor(6000);
+    await p;
+    expect(started).toBe(true);
+    err.mockRestore();
+  });
+
+  it("InputPlumber that never answers its introspection times out after 5 s", async () => {
+    fakeTimeouts();
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const bus = { getProxyObject: () => never() };
+    const m = mk({ createBus: async () => bus as never });
+    const w = await wireServices(m.win, m.deps);
+    let started = false;
+    const p = w.start().then(() => { started = true; });
+    await runFor(6000);
+    await p;
+    expect(started).toBe(true);
+    err.mockRestore();
+  });
+
+  it("a bus 'error' (dbus-broker restarted) is logged instead of crashing the main process", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const bus = Object.assign(new EventEmitter(), { getProxyObject: async () => { throw new Error("no InputPlumber"); } });
+    const m = mk({ createBus: async () => bus as never });
+    const w = await wireServices(m.win, m.deps);
+    await w.start();
+    expect(() => bus.emit("error", new Error("connection closed"))).not.toThrow();
+    expect(err).toHaveBeenCalledWith("atrium: D-Bus error", expect.any(Error));
+    err.mockRestore();
+  });
+});

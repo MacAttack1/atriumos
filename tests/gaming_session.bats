@@ -11,7 +11,7 @@ setup() {
   # Fake gamescope: record its arguments.
   cat > "$BATS_TEST_TMPDIR/bin/fake-gamescope" <<EOF
 #!/usr/bin/env bash
-echo "\$@" > "$BATS_TEST_TMPDIR/gamescope.args"
+printf "%s\\n" "\$*" > "$BATS_TEST_TMPDIR/gamescope.args"
 EOF
   # Fake session switcher on PATH: record its arguments.
   cat > "$BATS_TEST_TMPDIR/bin/atrium-session-select" <<EOF
@@ -22,6 +22,13 @@ EOF
   export ATRIUM_GAMESCOPE="$BATS_TEST_TMPDIR/bin/fake-gamescope"
   export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   export ATRIUM_DESKTOP_FALLBACK=/bin/true
+  # Harmless fake watchdog so tests never spawn the real one.
+  cat > "$BATS_TEST_TMPDIR/bin/fake-watchdog" <<EOF
+#!/usr/bin/env bash
+echo "\$@" > "$BATS_TEST_TMPDIR/watchdog.args"
+EOF
+  chmod +x "$BATS_TEST_TMPDIR/bin/fake-watchdog"
+  export ATRIUM_WATCHDOG="$BATS_TEST_TMPDIR/bin/fake-watchdog"
 }
 
 seed_starts() {  # seed_starts SECONDS_AGO...
@@ -36,6 +43,14 @@ seed_starts() {  # seed_starts SECONDS_AGO...
   [ "$status" -eq 0 ]
   grep -q -- '-- /usr/bin/atrium-launcher' "$BATS_TEST_TMPDIR/gamescope.args"
   [ ! -e "$BATS_TEST_TMPDIR/select.args" ]
+}
+
+@test "a stale gamescope display file from an earlier session is removed before the watchdog starts" {
+  mkdir -p "$BATS_TEST_TMPDIR/run/atrium"
+  echo ":9" > "$BATS_TEST_TMPDIR/run/atrium/gamescope-display"
+  XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR/run" run "$SESSION"
+  [ "$status" -eq 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/run/atrium/gamescope-display" ]
 }
 
 @test "three starts within 60s falls back to desktop" {
@@ -92,4 +107,58 @@ seed_starts() {  # seed_starts SECONDS_AGO...
   ATRIUM_STABLE_SECS=1 run "$SESSION"
   sleep 2
   [ "$(wc -l < "$STARTS")" -eq 2 ]
+}
+
+@test "gamescope gets -e and the hide-cursor delay" {
+  run "$SESSION"
+  grep -q -- '^-e --hide-cursor-delay 3000 -- ' "$BATS_TEST_TMPDIR/gamescope.args"
+}
+
+@test "the watchdog is started with the session pid" {
+  run "$SESSION"
+  sleep 0.5
+  [[ $(cat "$BATS_TEST_TMPDIR/watchdog.args") =~ ^[0-9]+$ ]]
+}
+
+seed_hangs() {  # seed_hangs SECONDS_AGO...
+  mkdir -p "$(dirname "$HANGS")"
+  : > "$HANGS"
+  local now; now=$(date +%s)
+  for ago in "$@"; do echo $((now - ago)) >> "$HANGS"; done
+}
+
+@test "two recent hangs fall back to desktop and clear hangs and starts" {
+  HANGS="$HOME/.local/state/atrium/hangs"
+  seed_starts 5
+  seed_hangs 300 100
+  run "$SESSION"
+  [ "$(cat "$BATS_TEST_TMPDIR/select.args")" = "desktop" ]
+  [ ! -e "$BATS_TEST_TMPDIR/gamescope.args" ]
+  [ ! -s "$HANGS" ]
+  [ ! -s "$STARTS" ]
+}
+
+@test "one recent hang does not fall back" {
+  HANGS="$HOME/.local/state/atrium/hangs"
+  seed_hangs 100
+  run "$SESSION"
+  [ -e "$BATS_TEST_TMPDIR/gamescope.args" ]
+  [ ! -e "$BATS_TEST_TMPDIR/select.args" ]
+}
+
+@test "two old hangs do not fall back" {
+  HANGS="$HOME/.local/state/atrium/hangs"
+  seed_hangs 900 700
+  run "$SESSION"
+  [ -e "$BATS_TEST_TMPDIR/gamescope.args" ]
+  [ ! -e "$BATS_TEST_TMPDIR/select.args" ]
+}
+
+@test "the stable-session timer leaves hangs untouched" {
+  HANGS="$HOME/.local/state/atrium/hangs"
+  printf '#!/usr/bin/env bash\nsleep 3\n' > "$BATS_TEST_TMPDIR/bin/fake-gamescope"
+  chmod +x "$BATS_TEST_TMPDIR/bin/fake-gamescope"
+  seed_hangs 100
+  ATRIUM_STABLE_SECS=1 run "$SESSION"
+  [ "$(wc -l < "$HANGS")" -eq 1 ]
 }
