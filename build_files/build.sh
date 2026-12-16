@@ -19,7 +19,7 @@ if [[ $inputplumber_installed != 1 ]]; then
   echo "InputPlumber is not available for this Fedora release from any known source" >&2
   exit 1
 fi
-dnf5 install -y gamescope kdialog xprop
+dnf5 install -y gamescope kdialog xprop brightnessctl
 
 # Steam is in RPM Fusion nonfree (which requires the free release too). Enable them only
 # when the enabled repos can't already provide it.

@@ -36,7 +36,7 @@ if in_image; then
 fi
 
 # --- Task 2: gaming packages --------------------------------------------------
-PKGS=(gamescope inputplumber kdialog steam xprop)
+PKGS=(gamescope inputplumber kdialog steam xprop brightnessctl)
 if in_image; then
   for p in "${PKGS[@]}"; do check "package $p installed" rpm -q "$p"; done
   # shellcheck disable=SC2016  # expanded by the inner bash, on purpose
@@ -44,6 +44,11 @@ if in_image; then
 else
   for p in "${PKGS[@]}"; do check "build.sh installs $p" grep -qE "dnf5 install .*\b$p\b" "$REPO/build_files/build.sh"; done
   check "build.sh enables inputplumber" grep -q 'systemctl enable inputplumber.service' "$REPO/build_files/build.sh"
+fi
+
+# --- Task 7 (launcher plan): system controls ---------------------------------
+if in_image; then
+  for p in wireplumber NetworkManager power-profiles-daemon bluez; do check "base provides $p" rpm -q "$p"; done
 fi
 
 # --- Task 3: session switching --------------------------------------------------
