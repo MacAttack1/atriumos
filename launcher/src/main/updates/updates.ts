@@ -1,7 +1,11 @@
 import type { Runner } from "../exec";
 import type { ChangeEntry, OsVersion, UpdateState } from "../../shared/types";
 
-const TIMEOUT_MS = 15 * 60_000;
+/**
+ * Backstop only. update-root enforces the real limits as root (status 30 s, check 2 min,
+ * download 30 min, then exit 124); under pkexec this process can't signal the root child.
+ */
+const TIMEOUT_MS = 35 * 60_000;
 const REPO = "MacAttack1/atriumos";
 const OFFLINE = /dial tcp|no such host|connection refused|timeout/i;
 

@@ -9,6 +9,7 @@ setup() {
   cat > "$ATRIUM_BOOTC" <<'FAKE'
 #!/usr/bin/env bash
 echo "$*" >> "$BOOTC_LOG"
+[[ -n "${FAKE_SLEEP:-}" && "$1" == upgrade ]] && exec sleep "$FAKE_SLEEP"
 if [[ -n "${FAKE_FAIL:-}" && "$1" == upgrade ]]; then
   echo "dial tcp: lookup ghcr.io: no such host" >&2
   exit "$FAKE_FAIL"
@@ -67,4 +68,27 @@ FAKE
   [ "$status" -eq 7 ]
   [[ "$output" == *"no such host"* ]]
   [ "$(wc -l < "$BOOTC_LOG")" -eq 1 ]
+}
+
+@test "a bootc that hangs is stopped as root and exits 124 (timeout inside the helper)" {
+  SECONDS=0
+  FAKE_SLEEP=30 ATRIUM_UPDATE_TIMEOUT=1 run "$HELPER" check
+  [ "$status" -eq 124 ]
+  [ "$SECONDS" -lt 10 ]
+}
+
+@test "each verb has its own limit: status 30 s, check 120 s, download 30 min" {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  cat > "$BATS_TEST_TMPDIR/bin/timeout" <<EOF
+#!/usr/bin/env bash
+echo "\$1 \$2 \$3 \$5" >> "$BATS_TEST_TMPDIR/timeout.log"
+shift 3
+exec "\$@"
+EOF
+  chmod +x "$BATS_TEST_TMPDIR/bin/timeout"
+  for verb in status check download; do
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" run "$HELPER" "$verb"
+    [ "$status" -eq 0 ]
+  done
+  [ "$(cat "$BATS_TEST_TMPDIR/timeout.log")" = "$(printf '%s\n' '-k 30 30 status' '-k 30 120 upgrade' '-k 30 30 status' '-k 30 1800 upgrade' '-k 30 30 status')" ]
 }

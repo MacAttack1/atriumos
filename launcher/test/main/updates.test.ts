@@ -69,10 +69,10 @@ function mk(result: { code: number; stdout?: string; stderr?: string }, fetchJso
 }
 
 describe("Updates", () => {
-  it("runs atrium-update <verb> with a 15 minute timeout and parses the result", async () => {
+  it("runs atrium-update <verb> with a 35 minute backstop (update-root's own 30 min limit fires first) and parses the result", async () => {
     const m = mk({ code: 0, stdout: status(booted(img("20261216.84e5010", "sha256:bbb"))) });
     const s = await m.u.check();
-    expect(m.run).toHaveBeenCalledWith("atrium-update", ["check"], { timeoutMs: 15 * 60_000 });
+    expect(m.run).toHaveBeenCalledWith("atrium-update", ["check"], { timeoutMs: 35 * 60_000 });
     expect(s.kind).toBe("available");
     await m.u.status(); await m.u.download();
     expect(m.run.mock.calls.map((c) => c[1][0])).toEqual(["check", "status", "download"]);
