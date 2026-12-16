@@ -37,6 +37,12 @@ describe("readInstalledGames", () => {
     expect(ids).not.toContain("999");
     expect(ids).not.toContain("555");
   });
+  it("skips a corrupt acf containing unusual whitespace and still returns the rest", async () => {
+    writeFileSync(join(root, "steamapps/appmanifest_777.acf"),
+      '"AppState"\u00a0{\f"appid"\u2028"777"\v"name"\u00a0"Weird"\f"StateFlags"\u00a0"4"');
+    const ids = (await readInstalledGames(root)).map((g) => g.appId).sort();
+    expect(ids).toEqual(["220", "400", "620"]);
+  }, 5000);
   it("ignores a missing library folder", async () => {
     rmSync(sd, { recursive: true });
     const games = await readInstalledGames(root);

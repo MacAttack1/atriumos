@@ -14,7 +14,7 @@ function tokenize(text: string): Token[] {
   let i = 0;
   while (i < text.length) {
     const c = text[i];
-    if (c === " " || c === "\t" || c === "\r" || c === "\n" || c === "﻿") { i++; continue; }
+    if (/\s/.test(c) || c === "\ufeff") { i++; continue; }
     if (c === "/" && text[i + 1] === "/") {
       while (i < text.length && text[i] !== "\n") i++;
       continue;
@@ -41,7 +41,8 @@ function tokenize(text: string): Token[] {
       continue;
     }
     // unquoted token
-    let v = "";
+    let v = c;
+    i++;
     while (i < text.length && !/[\s{}"]/.test(text[i])) v += text[i++];
     out.push({ t: "str", v });
   }

@@ -25,4 +25,9 @@ describe("parseVdf", () => {
     expect(() => parseVdf('"a" }')).toThrow(VdfError);
     expect(() => parseVdf('"a"')).toThrow(VdfError);
   });
+  it.each([["\u00a0"], ["\f"], ["\v"], ["\u2028"]])("terminates on unusual whitespace %j between tokens", (ws) => {
+    expect(parseVdf(`"a"${ws}"b"`)).toEqual({ a: "b" });
+    expect(parseVdf(`"a"${ws}{${ws}"c"${ws}"d"${ws}}`)).toEqual({ a: { c: "d" } });
+    expect(() => parseVdf(`"a"${ws}{`)).toThrow(VdfError);
+  }, 5000);
 });
