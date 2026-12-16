@@ -7,4 +7,13 @@ case "${1:-}" in
   *) echo "usage: atrium-session-select gaming|desktop" >&2; exit 2 ;;
 esac
 
+# Leaving the KDE desktop closes every desktop app, so warn first.
+if [[ "$1" == gaming && "${XDG_CURRENT_DESKTOP:-}" == *KDE* ]] && command -v kdialog >/dev/null; then
+  if ! kdialog --title "Return to Gaming Mode" \
+      --warningcontinuecancel "Desktop apps will close. Save any open work before continuing." \
+      --continue-label "Switch to Gaming Mode"; then
+    exit 0
+  fi
+fi
+
 exec pkexec /usr/libexec/atrium/session-select-root "$1" "$(id -un)"

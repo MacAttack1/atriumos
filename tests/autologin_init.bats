@@ -6,6 +6,7 @@ setup() {
   export ATRIUM_SDDM_CONF_DIR="$BATS_TEST_TMPDIR/sddm.conf.d"
   export ATRIUM_SESSION_SELECT_ROOT="$BATS_TEST_DIRNAME/../system_files/usr/libexec/atrium/session-select-root"
   export ATRIUM_PASSWD="$BATS_TEST_TMPDIR/passwd"
+  export ATRIUM_LOCK_FILE="$BATS_TEST_TMPDIR/switch.lock"
   CONF="$ATRIUM_SDDM_CONF_DIR/zz-atrium-autologin.conf"
 }
 

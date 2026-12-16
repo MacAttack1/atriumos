@@ -24,4 +24,10 @@ if [[ $(wc -l < "$starts") -ge 3 ]]; then
   fi
 fi
 
+# Only crashes should count: once this session has stayed up for a minute, forget
+# earlier starts so normal Desktop/Gaming switching never triggers the fallback.
+# This shell's PID becomes gamescope's after exec; clear only if it is still running.
+session_pid=$$
+( sleep "${ATRIUM_STABLE_SECS:-60}"; kill -0 "$session_pid" 2>/dev/null && : > "$starts" ) >/dev/null 2>&1 &
+
 exec "${ATRIUM_GAMESCOPE:-gamescope}" --hide-cursor-delay 3000 -- "${ATRIUM_LAUNCHER:-/usr/bin/atrium-launcher}"

@@ -2,6 +2,7 @@
 
 ITEMS = [
     ("Switch to Desktop", ["atrium-session-select", "desktop"]),
+    ("Sleep", ["systemctl", "suspend"]),
     ("Restart", ["systemctl", "reboot"]),
     ("Shut Down", ["systemctl", "poweroff"]),
 ]

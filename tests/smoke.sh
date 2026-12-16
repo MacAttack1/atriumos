@@ -36,7 +36,7 @@ if in_image; then
 fi
 
 # --- Task 2: gaming packages --------------------------------------------------
-PKGS=(gamescope inputplumber python3-pygame)
+PKGS=(gamescope inputplumber python3-pygame kdialog)
 if in_image; then
   for p in "${PKGS[@]}"; do check "package $p installed" rpm -q "$p"; done
   # shellcheck disable=SC2016  # expanded by the inner bash, on purpose
@@ -50,7 +50,8 @@ fi
 check "session-select-root executable" test -x "$(r /usr/libexec/atrium/session-select-root)"
 check "atrium-session-select executable" test -x "$(r /usr/bin/atrium-session-select)"
 check "polkit action installed" test -f "$(r /usr/share/polkit-1/actions/org.atriumos.session-select.policy)"
-check "polkit rule installed" test -f "$(r /usr/share/polkit-1/rules.d/50-atriumos-session-select.rules)"
+check "no redundant polkit rule" test ! -e "$(r /usr/share/polkit-1/rules.d/50-atriumos-session-select.rules)"
+check "polkit lets the active user switch" grep -q "<allow_active>yes</allow_active>" "$(r /usr/share/polkit-1/actions/org.atriumos.session-select.policy)"
 
 # --- Task 4: gaming session -----------------------------------------------------
 check "gaming session file" test -f "$(r /usr/share/wayland-sessions/atrium-gaming.desktop)"
@@ -67,6 +68,7 @@ fi
 
 # --- Task 5: placeholder launcher -----------------------------------------------
 check "atrium-launcher executable" test -x "$(r /usr/bin/atrium-launcher)"
+check "no python bytecode shipped" bash -c "! find '$(r /usr/lib/atrium)' -name '*.pyc' | grep -q ."
 check "placeholder app present" test -f "$(r /usr/lib/atrium/placeholder/app.py)"
 
 # --- Task 6: return to gaming --------------------------------------------------
@@ -85,7 +87,13 @@ if in_image; then
 else
   # shellcheck disable=SC2016  # literal text searched for in build.sh
   check "build.sh records variant" grep -q 'VARIANT=${VARIANT:-standard}' "$REPO/build_files/build.sh"
-  check "iso config present" test -f "$REPO/iso/config.toml"
+  check "live ISO Containerfile present" test -f "$REPO/iso/Containerfile.live"
+  check "live build script present" test -x "$REPO/iso/src/build.sh"
+  # shellcheck disable=SC2016  # literal text searched for in build.sh
+  check "installer installs the chosen AtriumOS image" grep -q 'ostreecontainer --url=${IMAGE_REF}' "$REPO/iso/src/build.sh"
+  check "live session does not autologin into Gaming Mode" grep -q 'systemctl disable atrium-autologin-init.service' "$REPO/iso/src/build.sh"
+  check "ISO boot entries use the ISO label" bash -c "label=\$(sed -n 's/^label: *\"\\(.*\\)\"/\\1/p' '$REPO/iso/src/iso.yaml'); [[ -n \$label ]] && [[ \$(grep -c \"CDLABEL=\$label \" '$REPO/iso/src/iso.yaml') -ge 2 ]]"
+  check "iso workflow uses titanoboa" grep -q 'ublue-os/titanoboa@' "$REPO/.github/workflows/iso.yml"
   check "iso workflow present" test -f "$REPO/.github/workflows/iso.yml"
 fi
 
@@ -111,6 +119,26 @@ else
   check "nvidia build script present" test -x "$REPO/build_files/nvidia.sh"
   check "nvidia build keeps 32-bit libs" grep -q 'MULTILIB=1' "$REPO/build_files/nvidia.sh"
   check "workflow resolves akmods tag" grep -q 'ostree.linux' "$REPO/.github/workflows/build.yml"
+fi
+
+# --- Branding (os-release) ---------------------------------------------------------
+# shellcheck disable=SC2016  # $(...) below is expanded by the inner bash, on purpose
+if in_image; then
+  check "os-release names AtriumOS" grep -qx 'NAME="AtriumOS"' /usr/lib/os-release
+  check "os-release pretty name is AtriumOS" grep -qE '^PRETTY_NAME="AtriumOS ' /usr/lib/os-release
+  check "os-release id is atriumos, like fedora" bash -c 'grep -qx "ID=atriumos" /usr/lib/os-release && grep -qE "^ID_LIKE=\"?fedora" /usr/lib/os-release'
+  check "os-release keeps Fedora version for dnf" bash -c '[[ $(. /usr/lib/os-release; echo "$VERSION_ID") == $(rpm -E %fedora) ]]'
+  check "no Fedora Remix name left" bash -c '! grep -qi "remix" /usr/lib/os-release'
+else
+  check "build.sh brands os-release" grep -q 'NAME="AtriumOS"' "$REPO/build_files/build.sh"
+fi
+
+if ! in_image; then
+  check "release tags build and publish images" bash -c "grep -A2 '^  push:' '$REPO/.github/workflows/build.yml' | grep -q 'tags:'"
+  check "tagged ISO waits for the tagged image build" grep -q 'workflow_run:' "$REPO/.github/workflows/iso.yml"
+  # shellcheck disable=SC2016  # literal workflow text
+  check "installed systems always follow latest for updates" grep -q 'IMAGE_REF="ghcr.io/$owner/${{ matrix.name }}:latest"' "$REPO/.github/workflows/iso.yml"
+  check "ISO image tag is not hard-coded to latest" bash -c "! grep -q 'matrix.name }}:latest\$' '$REPO/.github/workflows/iso.yml'"
 fi
 
 if [[ $fail -ne 0 ]]; then echo "SMOKE FAILED"; exit 1; fi

@@ -76,3 +76,20 @@ seed_starts() {  # seed_starts SECONDS_AGO...
   [ -e "$BATS_TEST_TMPDIR/plasma.started" ]
   [ ! -e "$BATS_TEST_TMPDIR/gamescope.args" ]
 }
+
+@test "a session that runs normally resets the crash counter" {
+  printf '#!/usr/bin/env bash\nsleep 3\n' > "$BATS_TEST_TMPDIR/bin/fake-gamescope"
+  chmod +x "$BATS_TEST_TMPDIR/bin/fake-gamescope"
+  seed_starts 30
+  ATRIUM_STABLE_SECS=1 run "$SESSION"
+  [ ! -s "$STARTS" ]
+}
+
+@test "a session that crashes before the timer does not reset the crash counter" {
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$BATS_TEST_TMPDIR/bin/fake-gamescope"
+  chmod +x "$BATS_TEST_TMPDIR/bin/fake-gamescope"
+  seed_starts 30
+  ATRIUM_STABLE_SECS=1 run "$SESSION"
+  sleep 2
+  [ "$(wc -l < "$STARTS")" -eq 2 ]
+}

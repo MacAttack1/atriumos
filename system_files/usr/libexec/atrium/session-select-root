@@ -11,7 +11,7 @@ user="${2:-}"
 # When called through pkexec, trust only the calling user's identity, never the
 # argument: otherwise any local user could autologin as someone else.
 if [[ -n "${PKEXEC_UID:-}" ]]; then
-  user="$(id -un "$PKEXEC_UID")"
+  user="$(id -un "$PKEXEC_UID" 2>/dev/null)" || { echo "session-select-root: unknown caller" >&2; exit 2; }
 fi
 
 case "$mode" in
@@ -23,6 +23,13 @@ esac
 if [[ ! "$user" =~ ^[a-z_][a-z0-9_.-]*\$?$ ]]; then
   echo "session-select-root: invalid user name" >&2
   exit 2
+fi
+
+# One switch at a time: a double-click must not restart the display manager twice.
+exec 9>"${ATRIUM_LOCK_FILE:-/run/atrium-session-select.lock}"
+if ! flock -n 9; then
+  echo "session-select-root: a switch is already in progress" >&2
+  exit 0
 fi
 
 conf_dir="${ATRIUM_SDDM_CONF_DIR:-/etc/sddm.conf.d}"
@@ -37,5 +44,5 @@ mv -f "$tmp" "$conf"
 trap - EXIT
 
 if [[ "${ATRIUM_NO_RESTART:-0}" != 1 ]]; then
-  systemctl restart display-manager.service
+  systemctl --no-block restart display-manager.service
 fi

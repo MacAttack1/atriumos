@@ -19,7 +19,7 @@ if [[ $inputplumber_installed != 1 ]]; then
   echo "InputPlumber is not available for this Fedora release from any known source" >&2
   exit 1
 fi
-dnf5 install -y gamescope python3-pygame
+dnf5 install -y gamescope python3-pygame kdialog
 
 systemctl enable inputplumber.service
 
@@ -30,3 +30,22 @@ rm -f /etc/xdg/autostart/steam.desktop
 
 # --- Variant --------------------------------------------------------------------
 echo "VARIANT=${VARIANT:-standard}" >> /usr/share/atriumos/release
+
+# --- Branding -------------------------------------------------------------------------
+# The base calls itself "Fedora Remix". Desktop, installer, boot menu and About screen
+# all read this file. VERSION_ID stays the Fedora release: dnf uses it to find updates.
+fedora_version=$(rpm -E %fedora)
+cat > /usr/lib/os-release <<OSR
+NAME="AtriumOS"
+VERSION="0.1.0 (Fedora ${fedora_version} base)"
+ID=atriumos
+ID_LIKE="fedora"
+VERSION_ID=${fedora_version}
+PRETTY_NAME="AtriumOS 0.1.0"
+ANSI_COLOR="0;38;2;94;156;255"
+LOGO=atriumos
+HOME_URL="https://github.com/MacAttack1/atriumos"
+BUG_REPORT_URL="https://github.com/MacAttack1/atriumos/issues"
+DEFAULT_HOSTNAME="atriumos"
+OSR
+ln -sf ../usr/lib/os-release /etc/os-release
