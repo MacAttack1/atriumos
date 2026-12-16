@@ -15,45 +15,69 @@ describe("mapEvent", () => {
 });
 
 type Handler = (event: string, value: number) => void;
+/** A fake InputPlumber: device i has the D-Bus target /dbus/target<i>. `setDevices` changes the device list. */
 function fakeBus(opts: { devices?: number; failDevice?: number } = {}) {
-  const n = opts.devices ?? 2;
+  let devs = Array.from({ length: opts.devices ?? 2 }, (_, i) => i);
   const calls: string[] = [];
   const handlers: Handler[] = [];
-  const mkIface = (name: string, idx: number) => ({
-    SetInterceptActivation: vi.fn(async (t: string[], target: string) => {
-      calls.push(`activate:${idx}:${t.join(",")}:${target}`);
-    }),
-    on: (sig: string, h: Handler) => { if (sig === "InputEvent") handlers.push(h); },
-    name,
-  });
+  const byTarget = new Map<string, Handler[]>();
+  const setOn: number[] = []; // device index of every successful InterceptMode Set
+  const ownerHandlers: Array<(name: string, oldOwner: string, newOwner: string) => void> = [];
   const props = {
-    Set: vi.fn(async (iface: string, prop: string, v: { signature: string; value: number }) => {
+    Set: vi.fn(async (_iface: string, prop: string, v: { signature: string; value: number }) => {
       calls.push(`set:${prop}:${v.signature}:${v.value}`);
     }),
-    Get: vi.fn(async (_i: string, prop: string) => ({ value: [`/dbus/target${prop}`] })),
+    Get: vi.fn(async (_i: string, _prop: string) => ({ value: [] as string[] })),
   };
-  const bus: BusLike = {
-    getProxyObject: vi.fn(async (_s: string, path: string) => {
-      if (path === "/org/shadowblip/InputPlumber") {
+  const deviceObj = (idx: number) => ({
+    nodes: [],
+    getInterface: (name: string) => {
+      if (name === "org.freedesktop.DBus.Properties") {
         return {
-          nodes: [
-            ...Array.from({ length: n }, (_, i) => `/org/shadowblip/InputPlumber/CompositeDevice${i}`),
-            "/org/shadowblip/InputPlumber/Manager",
-          ],
-          getInterface: () => ({}),
+          Set: async (i: string, p: string, v: { signature: string; value: number }) => { await props.Set(i, p, v); setOn.push(idx); },
+          Get: async (i: string, p: string) => { await props.Get(i, p); return { value: [`/dbus/target${idx}`] }; },
         };
       }
       return {
-        nodes: [],
-        getInterface: (name: string) => {
-          if (name === "org.freedesktop.DBus.Properties") return props;
-          if (name === "org.shadowblip.Input.DBusDevice") return mkIface(name, 0);
-          return mkIface(name, Number(path.match(/(\d+)$/)?.[1] ?? 0));
-        },
+        SetInterceptActivation: vi.fn(async (t: string[], target: string) => {
+          calls.push(`activate:${idx}:${t.join(",")}:${target}`);
+        }),
       };
+    },
+  });
+  const targetObj = (path: string) => ({
+    nodes: [],
+    getInterface: () => ({
+      on: (sig: string, h: Handler) => {
+        if (sig !== "InputEvent") return;
+        handlers.push(h);
+        byTarget.set(path, [...(byTarget.get(path) ?? []), h]);
+      },
+      off: (sig: string, h: Handler) => {
+        if (sig !== "InputEvent") return;
+        byTarget.set(path, (byTarget.get(path) ?? []).filter((x) => x !== h));
+      },
+    }),
+  });
+  const bus: BusLike = {
+    getProxyObject: vi.fn(async (_s: string, path: string) => {
+      if (path === "/org/freedesktop/DBus") {
+        return { nodes: [], getInterface: () => ({ on: (_sig: string, h: (n: string, o: string, nw: string) => void) => { ownerHandlers.push(h); }, off: () => {} }) };
+      }
+      if (path === "/org/shadowblip/InputPlumber") {
+        return {
+          nodes: [...devs.map((i) => `/org/shadowblip/InputPlumber/CompositeDevice${i}`), "/org/shadowblip/InputPlumber/Manager"],
+          getInterface: () => ({}),
+        };
+      }
+      if (path.startsWith("/dbus/target")) return targetObj(path);
+      return deviceObj(Number(path.match(/(\d+)$/)?.[1] ?? 0));
     }),
   } as unknown as BusLike;
-  return { bus, calls, handlers, props };
+  /** Sends an event as if it came from device idx's D-Bus target. */
+  const fire = (idx: number, ev: string, v = 1) => { for (const h of byTarget.get(`/dbus/target${idx}`) ?? []) h(ev, v); };
+  const ownerChanged = (newOwner: string) => { for (const h of ownerHandlers) h("org.shadowblip.InputPlumber", ":1.1", newOwner); };
+  return { bus, calls, handlers, props, setOn, fire, ownerChanged, setDevices: (d: number[]) => { devs = d; } };
 }
 
 describe("InputPlumber", () => {
@@ -79,6 +103,7 @@ describe("InputPlumber", () => {
     const { bus, calls } = fakeBus({ devices: 2 });
     const ip = new InputPlumber(bus);
     await ip.connect();
+    await ip.onAction(() => {});
     await ip.setMode("pass");
     expect(calls).toEqual([
       "activate:0:Gamepad:Button:Guide:Gamepad:Button:Guide", "set:InterceptMode:u:1",
@@ -90,15 +115,17 @@ describe("InputPlumber", () => {
     const { bus, calls } = fakeBus({ devices: 2 });
     const ip = new InputPlumber(bus);
     await ip.connect();
+    await ip.onAction(() => {});
     await ip.setMode("all");
     expect(calls).toEqual(["set:InterceptMode:u:2", "set:InterceptMode:u:2"]);
   });
 
   it("a failing device does not abort the others", async () => {
     const { bus, calls, props } = fakeBus({ devices: 2 });
-    props.Set.mockRejectedValueOnce(new Error("boom"));
     const ip = new InputPlumber(bus);
     await ip.connect();
+    await ip.onAction(() => {});
+    props.Set.mockRejectedValueOnce(new Error("boom"));
     await ip.setMode("all");
     expect(calls).toEqual(["set:InterceptMode:u:2"]);
   });
@@ -140,5 +167,73 @@ describe("InputPlumber", () => {
     off();
     handlers[0]("ui_up", 1);
     expect(got).toEqual([]);
+  });
+
+  describe("devices that appear later (late pads, re-enumeration, InputPlumber restart)", () => {
+    async function watching(devices: number) {
+      const f = fakeBus({ devices });
+      const ip = new InputPlumber(f.bus);
+      await ip.connect();
+      const got: InputAction[] = [];
+      const off = await ip.onAction((a) => got.push(a));
+      return { ...f, ip, got, off };
+    }
+
+    it("a device added after onAction is found within 5 s, gets events delivered and the current mode", async () => {
+      const w = await watching(1);
+      await w.ip.setMode("all");
+      w.setDevices([0, 1]);
+      w.setOn.length = 0;
+      await vi.advanceTimersByTimeAsync(5000);
+      w.fire(1, "ui_down");
+      expect(w.got).toEqual(["down"]);
+      expect(w.setOn).toEqual([1]); // only the new device; device 0 already has the mode
+      expect(w.calls.at(-1)).toBe("set:InterceptMode:u:2");
+    });
+
+    it("a new device gets pass mode with the Guide activation when the game is running", async () => {
+      const w = await watching(1);
+      await w.ip.setMode("pass");
+      w.setDevices([0, 1]);
+      w.calls.length = 0;
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(w.calls).toEqual(["activate:1:Gamepad:Button:Guide:Gamepad:Button:Guide", "set:InterceptMode:u:1"]);
+    });
+
+    it("setMode only touches devices whose events the launcher is subscribed to", async () => {
+      const w = await watching(1);
+      w.setDevices([0, 1]); // not rescanned yet
+      await w.ip.setMode("all");
+      expect(w.setOn).toEqual([0]);
+    });
+
+    it("a removed device is unsubscribed", async () => {
+      const w = await watching(2);
+      w.setDevices([1]);
+      await vi.advanceTimersByTimeAsync(5000);
+      w.fire(0, "ui_up");
+      w.fire(1, "ui_down");
+      expect(w.got).toEqual(["down"]);
+    });
+
+    it("InputPlumber restarting (NameOwnerChanged) resubscribes and re-applies the mode right away", async () => {
+      const w = await watching(1);
+      await w.ip.setMode("all");
+      w.setOn.length = 0;
+      w.ownerChanged(":1.99");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(w.setOn).toEqual([0]);
+      w.fire(0, "ui_up");
+      expect(w.got).toEqual(["up"]); // one subscription, not two
+    });
+
+    it("unsubscribe stops rescanning", async () => {
+      const w = await watching(1);
+      w.off();
+      w.setDevices([0, 1]);
+      await vi.advanceTimersByTimeAsync(10_000);
+      w.fire(1, "ui_up");
+      expect(w.got).toEqual([]);
+    });
   });
 });

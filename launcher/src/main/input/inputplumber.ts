@@ -48,10 +48,48 @@ async function u32Variant(n: number): Promise<unknown> {
   return new Variant("u", n);
 }
 
+const DBUS_SERVICE = "org.freedesktop.DBus";
+const DBUS_PATH = "/org/freedesktop/DBus";
+const RESCAN_MS = 5000;
+
+interface OwnerIface {
+  on(signal: "NameOwnerChanged", cb: (name: string, oldOwner: string, newOwner: string) => void): void;
+  off?(signal: "NameOwnerChanged", cb: (name: string, oldOwner: string, newOwner: string) => void): void;
+  removeListener?(signal: "NameOwnerChanged", cb: (name: string, oldOwner: string, newOwner: string) => void): void;
+}
+
+export interface InputPlumberOptions {
+  /** How often composite devices are re-discovered (late pads, re-enumeration after resume). */
+  rescanMs?: number;
+}
+
+/**
+ * InputPlumber's composite devices, watched for the life of the launcher. New devices start in
+ * InterceptMode None and, once in ALL, send events only to their D-Bus target, so every device the
+ * launcher puts in a mode must also be one whose target it listens to. Devices are re-discovered
+ * every few seconds and whenever InputPlumber (re)starts; new ones are subscribed and get the
+ * current mode. All D-Bus work runs one step at a time.
+ */
 export class InputPlumber {
   private connected = false;
+  private mode: "all" | "pass" | null = null;
+  /** Watched device path -> detachers of its target subscriptions. */
+  private readonly watched = new Map<string, Array<() => void>>();
+  private handle: ((event: string, value: number) => void) | null = null;
+  private queue: Promise<void> = Promise.resolve();
+  private rescanQueued = false;
+  private readonly rescanMs: number;
 
-  constructor(private readonly bus: BusLike) {}
+  constructor(private readonly bus: BusLike, opts: InputPlumberOptions = {}) {
+    this.rescanMs = opts.rescanMs ?? RESCAN_MS;
+  }
+
+  /** Runs D-Bus steps one at a time, so a mode change never interleaves with a rescan. */
+  private serial(fn: () => Promise<void>): Promise<void> {
+    const p = this.queue.then(fn, fn);
+    this.queue = p.catch(() => {});
+    return p;
+  }
 
   async connect(): Promise<boolean> {
     try {
@@ -63,32 +101,93 @@ export class InputPlumber {
     return this.connected;
   }
 
-  async devices(): Promise<string[]> {
+  /** CompositeDevice paths, or null when InputPlumber could not be asked. */
+  private async listDevices(): Promise<string[] | null> {
     try {
       const root = await this.bus.getProxyObject(SERVICE, ROOT);
       return root.nodes.filter((p) => /\/CompositeDevice\d+$/.test(p));
     } catch {
-      return [];
+      return null;
     }
   }
 
-  async setMode(mode: "all" | "pass"): Promise<void> {
-    for (const path of await this.devices()) {
-      try {
-        const obj = await this.bus.getProxyObject(SERVICE, path);
-        if (mode === "pass") {
-          const dev = obj.getInterface(COMPOSITE_IFACE) as CompositeIface;
-          await dev.SetInterceptActivation([GUIDE], GUIDE);
-        }
-        const props = obj.getInterface(PROPS_IFACE) as PropsIface;
-        await props.Set(COMPOSITE_IFACE, "InterceptMode", await u32Variant(mode === "pass" ? 1 : 2));
-      } catch {
-        // One broken device must not stop the others.
+  async devices(): Promise<string[]> {
+    return (await this.listDevices()) ?? [];
+  }
+
+  /** Sets the intercept mode on every watched device, and remembers it for devices found later. */
+  setMode(mode: "all" | "pass"): Promise<void> {
+    this.mode = mode;
+    return this.serial(async () => {
+      for (const path of [...this.watched.keys()]) await this.applyMode(path, mode);
+    });
+  }
+
+  private async applyMode(path: string, mode: "all" | "pass"): Promise<void> {
+    try {
+      const obj = await this.bus.getProxyObject(SERVICE, path);
+      if (mode === "pass") {
+        const dev = obj.getInterface(COMPOSITE_IFACE) as CompositeIface;
+        await dev.SetInterceptActivation([GUIDE], GUIDE);
       }
+      const props = obj.getInterface(PROPS_IFACE) as PropsIface;
+      await props.Set(COMPOSITE_IFACE, "InterceptMode", await u32Variant(mode === "pass" ? 1 : 2));
+    } catch (e) {
+      // One broken device must not stop the others.
+      console.error(`atrium: InputPlumber setMode ${mode} on ${path} failed`, e);
     }
   }
 
-  /** Subscribes to every device's D-Bus targets. Call after connect(). */
+  /** Subscribes to a device's D-Bus targets; null when none could be subscribed (retried next scan). */
+  private async subscribe(path: string, handle: (event: string, value: number) => void): Promise<Array<() => void> | null> {
+    const detach: Array<() => void> = [];
+    try {
+      const obj = await this.bus.getProxyObject(SERVICE, path);
+      const props = obj.getInterface(PROPS_IFACE) as PropsIface;
+      const targets = (await props.Get(COMPOSITE_IFACE, "DBusDevices")).value as string[];
+      for (const t of targets) {
+        try {
+          const tobj = await this.bus.getProxyObject(SERVICE, t);
+          const iface = tobj.getInterface(DBUS_DEVICE_IFACE) as EventIface;
+          iface.on("InputEvent", handle);
+          detach.push(() => (iface.off ?? iface.removeListener)?.call(iface, "InputEvent", handle));
+        } catch { /* skip this target */ }
+      }
+    } catch (e) {
+      console.error(`atrium: InputPlumber subscribe ${path} failed`, e);
+    }
+    return detach.length > 0 ? detach : null;
+  }
+
+  private detachAll(): void {
+    for (const d of this.watched.values()) for (const x of d) x();
+    this.watched.clear();
+  }
+
+  /** Finds new and removed devices: new ones are subscribed and get the current mode. */
+  private rescan(): Promise<void> {
+    if (this.rescanQueued) return this.queue;
+    this.rescanQueued = true;
+    return this.serial(async () => {
+      this.rescanQueued = false;
+      const handle = this.handle;
+      if (!handle) return;
+      const now = await this.listDevices();
+      if (now === null) return; // unknown: keep what we have
+      for (const [path, d] of [...this.watched]) {
+        if (!now.includes(path)) { for (const x of d) x(); this.watched.delete(path); }
+      }
+      for (const path of now) {
+        if (this.watched.has(path)) continue;
+        const d = await this.subscribe(path, handle);
+        if (!d) continue;
+        this.watched.set(path, d);
+        if (this.mode) await this.applyMode(path, this.mode);
+      }
+    });
+  }
+
+  /** Subscribes to every device's D-Bus targets, now and as devices come and go. Call after connect(). */
   async onAction(cb: (a: InputAction) => void): Promise<() => void> {
     let chord: ReturnType<typeof setTimeout> | null = null;
     const emit = (a: InputAction) => cb(a);
@@ -111,28 +210,34 @@ export class InputPlumber {
       }
       emit(action);
     };
+    this.handle = handle;
 
-    const detach: Array<() => void> = [];
-    for (const path of await this.devices()) {
-      try {
-        const obj = await this.bus.getProxyObject(SERVICE, path);
-        const props = obj.getInterface(PROPS_IFACE) as PropsIface;
-        const targets = (await props.Get(COMPOSITE_IFACE, "DBusDevices")).value as string[];
-        for (const t of targets) {
-          try {
-            const tobj = await this.bus.getProxyObject(SERVICE, t);
-            const iface = tobj.getInterface(DBUS_DEVICE_IFACE) as EventIface;
-            iface.on("InputEvent", handle);
-            detach.push(() => (iface.off ?? iface.removeListener)?.call(iface, "InputEvent", handle));
-          } catch { /* skip this target */ }
-        }
-      } catch { /* skip this device */ }
+    // InputPlumber (re)started: its devices are new objects in mode None. Start over.
+    let ownerOff: (() => void) | null = null;
+    try {
+      const dbus = await this.bus.getProxyObject(DBUS_SERVICE, DBUS_PATH);
+      const iface = dbus.getInterface(DBUS_SERVICE) as OwnerIface;
+      const onOwner = (name: string, _old: string, newOwner: string) => {
+        if (name !== SERVICE || !active) return;
+        void this.serial(async () => { this.detachAll(); });
+        if (newOwner) void this.rescan();
+      };
+      iface.on("NameOwnerChanged", onOwner);
+      ownerOff = () => (iface.off ?? iface.removeListener)?.call(iface, "NameOwnerChanged", onOwner);
+    } catch (e) {
+      console.error("atrium: NameOwnerChanged subscription failed", e);
     }
+
+    await this.rescan();
+    const timer = setInterval(() => { if (active) void this.rescan(); }, this.rescanMs);
 
     return () => {
       active = false;
+      clearInterval(timer);
+      ownerOff?.();
       if (chord) { clearTimeout(chord); chord = null; }
-      for (const d of detach) d();
+      if (this.handle === handle) this.handle = null;
+      this.detachAll();
     };
   }
 }
