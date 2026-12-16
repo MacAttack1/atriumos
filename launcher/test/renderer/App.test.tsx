@@ -435,3 +435,66 @@ describe("App", () => {
     });
   });
 });
+
+describe("App while Steam sign-in is open (N1)", () => {
+  const NOTICE = /Sign in to Steam in the window above/;
+  let resolveConnect!: () => void, rejectConnect!: (e: unknown) => void;
+  const pend = () => {
+    api.connectSteam.mockImplementation(() => new Promise<void>((res, rej) => { resolveConnect = res; rejectConnect = rej; }));
+  };
+  const startPending = async () => {
+    fake([], { installed: true, signedIn: false, running: false });
+    pend();
+    render(<App />);
+    await waitFor(() => expect(focused()?.textContent).toBe("Connect Steam"));
+    press("accept");
+    await screen.findByText(NOTICE);
+  };
+
+  it("ignores accept / down / quick / tabNext while connectSteam is pending", async () => {
+    fake(GAMES, { installed: true, signedIn: false, running: false });
+    pend();
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    // Open Settings and press its Connect Steam row via the real path.
+    press("tabNext", "tabNext");
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Settings" }).getAttribute("aria-selected")).toBe("true"));
+    const connectBtn = await screen.findAllByText("Connect Steam");
+    fireEvent.click(connectBtn[0]);
+    await screen.findByText(NOTICE);
+    const before = document.querySelector("[data-focused='true']");
+    press("accept", "down", "quick", "tabPrev", "home", "up");
+    expect(api.launch).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Quick Menu" })).toBeNull();
+    expect(api.connectSteam).toHaveBeenCalledTimes(1);
+    expect(document.querySelector("[data-focused='true']")).toBe(before);
+    await act(async () => { resolveConnect(); });
+  });
+
+  it("shows the notice while pending and removes it after resolve", async () => {
+    await startPending();
+    expect(screen.getByText(/Press Home to cancel/)).toBeTruthy();
+    await act(async () => { resolveConnect(); });
+    await waitFor(() => expect(screen.queryByText(NOTICE)).toBeNull());
+  });
+
+  it("accepts input again and reloads state and library after resolve", async () => {
+    await startPending();
+    const libs = api.library.mock.calls.length, st = api.steamState.mock.calls.length;
+    await act(async () => { resolveConnect(); });
+    await waitFor(() => expect(api.library.mock.calls.length).toBeGreaterThan(libs));
+    expect(api.steamState.mock.calls.length).toBeGreaterThan(st);
+    press("tabNext");
+    expect(screen.getByRole("tab", { name: "Library" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("accepts input again after reject", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    await startPending();
+    await act(async () => { rejectConnect(new Error("boom")); });
+    await waitFor(() => expect(screen.queryByText(NOTICE)).toBeNull());
+    press("tabNext");
+    expect(screen.getByRole("tab", { name: "Library" }).getAttribute("aria-selected")).toBe("true");
+    err.mockRestore();
+  });
+});
