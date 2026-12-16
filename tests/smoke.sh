@@ -119,5 +119,17 @@ else
   check "workflow resolves akmods tag" grep -q 'ostree.linux' "$REPO/.github/workflows/build.yml"
 fi
 
+# --- Branding (os-release) ---------------------------------------------------------
+# shellcheck disable=SC2016  # $(...) below is expanded by the inner bash, on purpose
+if in_image; then
+  check "os-release names AtriumOS" grep -qx 'NAME="AtriumOS"' /usr/lib/os-release
+  check "os-release pretty name is AtriumOS" grep -qE '^PRETTY_NAME="AtriumOS ' /usr/lib/os-release
+  check "os-release id is atriumos, like fedora" bash -c 'grep -qx "ID=atriumos" /usr/lib/os-release && grep -qE "^ID_LIKE=\"?fedora" /usr/lib/os-release'
+  check "os-release keeps Fedora version for dnf" bash -c '[[ $(. /usr/lib/os-release; echo "$VERSION_ID") == $(rpm -E %fedora) ]]'
+  check "no Fedora Remix name left" bash -c '! grep -qi "remix" /usr/lib/os-release'
+else
+  check "build.sh brands os-release" grep -q 'NAME="AtriumOS"' "$REPO/build_files/build.sh"
+fi
+
 if [[ $fail -ne 0 ]]; then echo "SMOKE FAILED"; exit 1; fi
 echo "SMOKE OK"
