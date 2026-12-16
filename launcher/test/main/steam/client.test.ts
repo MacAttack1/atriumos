@@ -137,6 +137,22 @@ describe("SteamClient", () => {
     expect(calls.filter(([, s]) => s === "SIGKILL")).toEqual([[101, "SIGKILL"]]);
   });
 
+  it("closeGame keeps going when one kill fails (EPERM): every pid still gets SIGTERM and SIGKILL", async () => {
+    addProc(100, "game", "SteamGameId=620\0");
+    addProc(101, "game", "SteamGameId=620\0");
+    const calls: [number, string][] = [];
+    const { client, sleeps } = make({
+      kill: (pid, sig) => {
+        calls.push([pid, sig]);
+        if (pid === 100) throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+      },
+    });
+    await expect(client.closeGame("620")).resolves.toBeUndefined();
+    expect(sleeps).toEqual([5000]);
+    expect(calls.filter(([, s]) => s === "SIGTERM").map(([p]) => p).sort()).toEqual([100, 101]);
+    expect(calls.filter(([, s]) => s === "SIGKILL").map(([p]) => p).sort()).toEqual([100, 101]);
+  });
+
   it("closeGame does nothing when no game is running", async () => {
     const calls: unknown[] = [];
     const { client, sleeps } = make({ kill: (p, s) => calls.push([p, s]) });

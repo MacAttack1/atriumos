@@ -101,9 +101,18 @@ export class SteamClient {
   async closeGame(appId: string): Promise<void> {
     const pids = await this.runningGamePids(appId);
     if (pids.length === 0) return;
-    for (const pid of pids) this.kill(pid, "SIGTERM");
+    for (const pid of pids) this.killQuietly(pid, "SIGTERM");
     await this.sleep(KILL_GRACE_MS);
-    for (const pid of await this.runningGamePids(appId)) this.kill(pid, "SIGKILL");
+    for (const pid of await this.runningGamePids(appId)) this.killQuietly(pid, "SIGKILL");
+  }
+
+  /** One pid that can't be signalled (EPERM) must not stop the others or the SIGKILL pass. */
+  private killQuietly(pid: number, signal: NodeJS.Signals): void {
+    try {
+      this.kill(pid, signal);
+    } catch (e) {
+      console.error(`atrium: kill ${signal} ${pid} failed`, e);
+    }
   }
 
   private async isInstalled(): Promise<boolean> {
