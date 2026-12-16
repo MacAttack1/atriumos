@@ -76,7 +76,9 @@ fi
 
 # --- Task 5: launcher ------------------------------------------------------------
 check "atrium-launcher executable" test -x "$(r /usr/bin/atrium-launcher)"
-check "atrium-launcher execs the Electron app" grep -q 'exec /usr/lib/atrium/launcher/atrium-launcher --ozone-platform=x11 --enable-features=UseOzonePlatform --enable-transparent-visuals "\$@"' "$(r /usr/bin/atrium-launcher)"
+# shellcheck disable=SC2016  # the literal script text, on purpose
+check "atrium-launcher execs the Electron app" grep -q 'exec "${ATRIUM_ELECTRON:-/usr/lib/atrium/launcher/atrium-launcher}" --ozone-platform=x11 --enable-features=UseOzonePlatform --enable-transparent-visuals "\$@"' "$(r /usr/bin/atrium-launcher)"
+check "atrium-launcher records gamescope's display for the watchdog" grep -q 'gamescope-display' "$(r /usr/bin/atrium-launcher)"
 check "no placeholder launcher shipped" test ! -e "$(r /usr/lib/atrium/placeholder)"
 if in_image; then
   check "launcher binary executable" test -x /usr/lib/atrium/launcher/atrium-launcher

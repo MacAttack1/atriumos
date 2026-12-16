@@ -1,31 +1,53 @@
 #!/usr/bin/env bash
-# Kill a frozen gamescope so the session's crash fallback can take over.
+# Kill a frozen gamescope so the session's fallback can take over.
 # Usage: gamescope-watchdog PID
-# Polls gamescope's X root property; after the first success, 3 consecutive
-# failures (or hangs) SIGKILL PID. Never kills before the first success.
+# Polls gamescope's X root property on the display the launcher wrapper (which
+# runs inside gamescope) wrote to $XDG_RUNTIME_DIR/atrium/gamescope-display,
+# falling back to :0. A hang is either 3 consecutive failures (or timeouts)
+# after a success, or no success at all within the startup grace (90 s). Each
+# hang is recorded (the session falls back to Desktop after 2 in 10 minutes),
+# logged with `logger -t atrium-watchdog`, and PID is SIGKILLed.
 set -uo pipefail
 
 pid="${1:?usage: gamescope-watchdog PID}"
+grace="${ATRIUM_WATCHDOG_GRACE:-90}"
+display_file="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/atrium/gamescope-display"
 seen_ok=0
 failures=0
+started=$SECONDS
+
+log() { "${ATRIUM_LOGGER:-logger}" -t atrium-watchdog "$*" >/dev/null 2>&1 || true; }
+
+# The launcher wrapper writes the display a moment after gamescope starts, so read it every time.
+display() {
+  local d=""
+  [[ -r "$display_file" ]] && read -r d < "$display_file"
+  echo "${d:-${ATRIUM_DISPLAY:-:0}}"
+}
+
+hang() {
+  # Record the hang so the session can fall back to Desktop if it repeats.
+  local state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/atrium"
+  mkdir -p "$state_dir"
+  { grep -E '^[0-9]+$' "$state_dir/hangs" 2>/dev/null || true; date +%s; } | tail -n 3 > "$state_dir/hangs.tmp"
+  mv -f "$state_dir/hangs.tmp" "$state_dir/hangs"
+  log "$1; killing gamescope (pid $pid)"
+  kill -KILL "$pid" 2>/dev/null
+  exit 0
+}
 
 while :; do
   kill -0 "$pid" 2>/dev/null || exit 0
+  d=$(display)
   if timeout "${ATRIUM_WATCHDOG_TIMEOUT:-5}" "${ATRIUM_XPROP:-xprop}" \
-      -display "${ATRIUM_DISPLAY:-:0}" -root GAMESCOPE_FOCUSED_APP >/dev/null 2>&1; then
+      -display "$d" -root GAMESCOPE_FOCUSED_APP >/dev/null 2>&1; then
     seen_ok=1
     failures=0
   elif (( seen_ok )); then
     failures=$((failures + 1))
-    if (( failures >= 3 )); then
-      # Record the hang so the session can fall back to Desktop if it repeats.
-      state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/atrium"
-      mkdir -p "$state_dir"
-      { grep -E '^[0-9]+$' "$state_dir/hangs" 2>/dev/null || true; date +%s; } | tail -n 3 > "$state_dir/hangs.tmp"
-      mv -f "$state_dir/hangs.tmp" "$state_dir/hangs"
-      kill -KILL "$pid" 2>/dev/null
-      exit 0
-    fi
+    (( failures >= 3 )) && hang "gamescope unresponsive on $d"
+  elif (( SECONDS - started >= grace )); then
+    hang "gamescope never answered on $d within ${grace}s of starting"
   fi
   sleep "${ATRIUM_WATCHDOG_INTERVAL:-5}"
 done

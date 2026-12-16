@@ -44,6 +44,9 @@ session_pid=$$
 ( sleep "${ATRIUM_STABLE_SECS:-60}"; kill -0 "$session_pid" 2>/dev/null && : > "$starts" ) >/dev/null 2>&1 &
 
 # Hang watchdog: also watches this PID, which becomes gamescope's after exec.
+# It probes the display the launcher writes once gamescope is up; drop any left
+# from an earlier session so a stale one is never probed.
+rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/atrium/gamescope-display"
 "${ATRIUM_WATCHDOG:-/usr/libexec/atrium/gamescope-watchdog}" "$session_pid" >/dev/null 2>&1 &
 
 # -e enables gamescope's Steam integration (overlay and base-layer properties).

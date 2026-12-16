@@ -1,3 +1,9 @@
 #!/usr/bin/env bash
 # Starts the AtriumOS launcher (Electron), built into /usr/lib/atrium/launcher.
-exec /usr/lib/atrium/launcher/atrium-launcher --ozone-platform=x11 --enable-features=UseOzonePlatform --enable-transparent-visuals "$@"
+# Inside the gaming session this runs as gamescope's child, so $DISPLAY is
+# gamescope's Xwayland: record it for the hang watchdog (gamescope-watchdog).
+if [[ -n "${DISPLAY:-}" ]]; then
+  dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/atrium"
+  { mkdir -p "$dir" && printf '%s\n' "$DISPLAY" > "$dir/gamescope-display"; } 2>/dev/null || true
+fi
+exec "${ATRIUM_ELECTRON:-/usr/lib/atrium/launcher/atrium-launcher}" --ozone-platform=x11 --enable-features=UseOzonePlatform --enable-transparent-visuals "$@"

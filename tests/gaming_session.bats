@@ -45,6 +45,14 @@ seed_starts() {  # seed_starts SECONDS_AGO...
   [ ! -e "$BATS_TEST_TMPDIR/select.args" ]
 }
 
+@test "a stale gamescope display file from an earlier session is removed before the watchdog starts" {
+  mkdir -p "$BATS_TEST_TMPDIR/run/atrium"
+  echo ":9" > "$BATS_TEST_TMPDIR/run/atrium/gamescope-display"
+  XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR/run" run "$SESSION"
+  [ "$status" -eq 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/run/atrium/gamescope-display" ]
+}
+
 @test "three starts within 60s falls back to desktop" {
   seed_starts 40 20
   run "$SESSION"
