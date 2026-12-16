@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { run } from "./exec";
 import { spawnDetached } from "./steam/client";
-import { windowOptions } from "./window";
+import { claimSingleInstance, hardenWindow, windowOptions } from "./window";
 import { wireServices } from "./wire";
 
 /** GitHub API read with a 10 s timeout; rejects on any non-2xx. */
@@ -20,6 +20,7 @@ process.on("unhandledRejection", (e) => console.error("atrium: unhandled rejecti
 
 function createWindow(): void {
   const win = new BrowserWindow(windowOptions(path.join(__dirname, "preload.js")));
+  hardenWindow(win);
   // Registers the IPC handlers without waiting on D-Bus; InputPlumber is connected in start().
   const wired = wireServices(win, {
     ipcMain,
@@ -36,5 +37,5 @@ function createWindow(): void {
   win.loadFile(path.join(__dirname, "../renderer/index.html")).catch((e) => console.error("atrium: loadFile failed", e));
 }
 
-app.whenReady().then(createWindow);
+if (claimSingleInstance(app)) app.whenReady().then(createWindow);
 app.on("window-all-closed", () => app.quit());
