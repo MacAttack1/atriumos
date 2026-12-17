@@ -148,6 +148,8 @@ export function wireServices(win: WindowLike, deps: WireDeps): Wired {
           const kind = controller.state.kind;
           void controller.onInput(a).catch((e) => console.error("atrium: input handling failed", e));
           if (kind !== "inGame" && kind !== "launching") win.webContents.send(IPC.input, a);
+        }, (k) => {
+          void system.volumeKey(k).catch((e) => console.error("atrium: volume key failed", e));
         });
       });
     },

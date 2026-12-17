@@ -106,6 +106,12 @@ export class SystemControls {
     const c = Math.min(1, Math.max(0, v / 100));
     return this.fire("wpctl", ["set-volume", "@DEFAULT_AUDIO_SINK@", String(Math.round(c * 100) / 100)]);
   }
+  /** The hardware volume buttons: 5% steps, never above 100%. */
+  volumeKey(k: "up" | "down" | "mute") {
+    if (k === "mute") return this.fire("wpctl", ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]);
+    if (k === "up") return this.fire("wpctl", ["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "5%+"]);
+    return this.fire("wpctl", ["set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"]);
+  }
   setMuted(m: boolean) { return this.fire("wpctl", ["set-mute", "@DEFAULT_AUDIO_SINK@", m ? "1" : "0"]); }
   setWifi(on: boolean) { return this.fire("nmcli", ["radio", "wifi", on ? "on" : "off"]); }
   setBluetooth(on: boolean) { return this.fire("bluetoothctl", ["power", on ? "on" : "off"]); }

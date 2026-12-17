@@ -6,6 +6,8 @@ const ROOT = "/org/shadowblip/InputPlumber";
 const COMPOSITE_IFACE = "org.shadowblip.Input.CompositeDevice";
 const DBUS_DEVICE_IFACE = "org.shadowblip.Input.DBusDevice";
 const PROPS_IFACE = "org.freedesktop.DBus.Properties";
+const MANAGER_PATH = "/org/shadowblip/InputPlumber/Manager";
+const MANAGER_IFACE = "org.shadowblip.InputManager";
 const GUIDE = "Gamepad:Button:Guide";
 const CHORD_WINDOW_MS = 150;
 
@@ -15,6 +17,36 @@ const MAP: Record<string, InputAction> = {
   ui_quick: "quick", ui_quick2: "quick", ui_l1: "tabPrev", ui_r1: "tabNext",
   ui_action: "action", ui_context: "context",
 };
+
+export type VolumeKey = "up" | "down" | "mute";
+const VOLUME: Record<string, VolumeKey> = { ui_volume_up: "up", ui_volume_down: "down", ui_volume_mute: "mute" };
+
+/**
+ * Loaded on every composite device. The Deck's volume buttons arrive as keyboard keys; this sends
+ * them to the launcher over D-Bus in every intercept mode, so they work in games too. Events not
+ * listed here pass through unchanged.
+ */
+export const VOLUME_PROFILE = `version: 1
+kind: DeviceProfile
+name: AtriumOS
+description: Volume keys go to the AtriumOS launcher
+mapping:
+  - name: Volume Up
+    source_event:
+      keyboard: KeyVolumeUp
+    target_events:
+      - dbus: ui_volume_up
+  - name: Volume Down
+    source_event:
+      keyboard: KeyVolumeDown
+    target_events:
+      - dbus: ui_volume_down
+  - name: Mute
+    source_event:
+      keyboard: KeyMute
+    target_events:
+      - dbus: ui_volume_mute
+`;
 
 /** Press-only mapping of an InputPlumber UI event to a launcher action. */
 export function mapEvent(event: string, value: number): InputAction | null {
@@ -37,6 +69,7 @@ interface PropsIface {
   Set(iface: string, prop: string, value: unknown): Promise<void>;
 }
 interface CompositeIface {
+  LoadProfileFromYaml(yaml: string): Promise<void>;
   SetInterceptActivation(triggers: string[], target: string): Promise<void>;
 }
 interface EventIface {
@@ -49,6 +82,11 @@ interface EventIface {
 async function u32Variant(n: number): Promise<unknown> {
   const { Variant } = await import("dbus-next");
   return new Variant("u", n);
+}
+
+async function boolVariant(b: boolean): Promise<unknown> {
+  const { Variant } = await import("dbus-next");
+  return new Variant("b", b);
 }
 
 const DBUS_SERVICE = "org.freedesktop.DBus";
@@ -151,6 +189,31 @@ export class InputPlumber {
     }
   }
 
+  /**
+   * Asks InputPlumber to take over every device it has a profile for. Some profiles (the Steam
+   * Deck's among them) ship with auto_manage off, so without this no composite device appears and
+   * the launcher gets no input. The setting lives only as long as the InputPlumber process.
+   */
+  private async manageAll(): Promise<void> {
+    try {
+      const mgr = await this.proxy(SERVICE, MANAGER_PATH);
+      const props = mgr.getInterface(PROPS_IFACE) as PropsIface;
+      await this.call(props.Set(MANAGER_IFACE, "ManageAllDevices", await boolVariant(true)), "Set ManageAllDevices");
+    } catch (e) {
+      console.error("atrium: InputPlumber ManageAllDevices failed", e);
+    }
+  }
+
+  private async loadProfile(path: string): Promise<void> {
+    try {
+      const obj = await this.proxy(SERVICE, path);
+      const dev = obj.getInterface(COMPOSITE_IFACE) as CompositeIface;
+      await this.call(dev.LoadProfileFromYaml(VOLUME_PROFILE), "LoadProfileFromYaml");
+    } catch (e) {
+      console.error(`atrium: InputPlumber profile on ${path} failed`, e);
+    }
+  }
+
   /** Subscribes to a device's D-Bus targets; null when none could be subscribed (retried next scan). */
   private async subscribe(path: string, handle: (event: string, value: number) => void): Promise<Array<() => void> | null> {
     const detach: Array<() => void> = [];
@@ -195,19 +258,25 @@ export class InputPlumber {
         const d = await this.subscribe(path, handle);
         if (!d) continue;
         this.watched.set(path, d);
+        await this.loadProfile(path);
         if (this.mode) await this.applyMode(path, this.mode);
       }
     });
   }
 
   /** Subscribes to every device's D-Bus targets, now and as devices come and go. Call after connect(). */
-  async onAction(cb: (a: InputAction) => void): Promise<() => void> {
+  async onAction(cb: (a: InputAction) => void, onVolume?: (k: VolumeKey) => void): Promise<() => void> {
     let chord: ReturnType<typeof setTimeout> | null = null;
     const emit = (a: InputAction) => cb(a);
 
     let active = true;
     const handle = (event: string, value: number) => {
       if (!active) return;
+      const vol = VOLUME[event];
+      if (vol) {
+        if (value === 1) onVolume?.(vol);
+        return;
+      }
       const action = mapEvent(event, value);
       if (!action) return;
       if (action === "home") {
@@ -232,7 +301,10 @@ export class InputPlumber {
       const iface = dbus.getInterface(DBUS_SERVICE) as OwnerIface;
       const onOwner = (name: string, _old: string, newOwner: string) => {
         if (name !== SERVICE || !active) return;
-        void this.serial(async () => { this.detachAll(); });
+        void this.serial(async () => {
+          this.detachAll();
+          if (newOwner) await this.manageAll();
+        });
         if (newOwner) void this.rescan();
       };
       iface.on("NameOwnerChanged", onOwner);
@@ -241,6 +313,7 @@ export class InputPlumber {
       console.error("atrium: NameOwnerChanged subscription failed", e);
     }
 
+    await this.serial(() => this.manageAll());
     await this.rescan();
     const timer = setInterval(() => { if (active) void this.rescan(); }, this.rescanMs);
 

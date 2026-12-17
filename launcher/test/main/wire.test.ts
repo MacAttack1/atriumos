@@ -127,6 +127,22 @@ describe("wireServices", () => {
     expect(m.sent).toContainEqual(["input", "up"]);
   });
 
+  it("the hardware volume buttons change the volume and are not sent to the renderer", async () => {
+    const handlers: Array<(e: string, v: number) => void> = [];
+    const iface = { on: (_s: string, cb: any) => handlers.push(cb) };
+    const props = { Get: async () => ({ value: ["/t1"] }), Set: async () => {} };
+    const bus = { getProxyObject: async (_s: string, _p: string) => ({
+      nodes: ["/org/shadowblip/InputPlumber/CompositeDevice0"],
+      getInterface: (n: string) => (n.endsWith("Properties") ? props : n.endsWith("DBusDevice") ? iface
+        : { SetInterceptActivation: async () => {}, LoadProfileFromYaml: async () => {} }) }) };
+    const m = mk({ createBus: async () => bus as never }); const w = await wireServices(m.win, m.deps);
+    await w.start();
+    handlers[0]("ui_volume_up", 1);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(m.calls).toContainEqual(["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "5%+"]);
+    expect(m.sent.filter((x: unknown[]) => x[0] === "input")).toEqual([]);
+  });
+
   it("in game, input the controller acts on is not also sent to the renderer (quick would close the menu it opens)", async () => {
     const handlers: Array<(e: string, v: number) => void> = [];
     const iface = { on: (_s: string, cb: any) => handlers.push(cb) };

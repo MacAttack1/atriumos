@@ -46,6 +46,15 @@ else
   check "build.sh enables inputplumber" grep -q 'systemctl enable inputplumber.service' "$REPO/build_files/build.sh"
 fi
 
+# --- Device fixes: InputPlumber calls the launcher makes ---------------------------
+check "InputPlumber polkit rule installed" test -f "$(r /usr/share/polkit-1/rules.d/50-atriumos-inputplumber.rules)"
+if in_image; then
+  # The rule names InputPlumber's action ids; they must exist in the shipped InputPlumber.
+  for id in $(grep -oE '"org\.shadowblip\.[A-Za-z.]+"' /usr/share/polkit-1/rules.d/50-atriumos-inputplumber.rules | tr -d '"'); do
+    check "InputPlumber defines polkit action $id" grep -q "id=\"$id\"" /usr/share/polkit-1/actions/org.shadowblip.InputPlumber.policy
+  done
+fi
+
 # --- Task 7 (launcher plan): system controls ---------------------------------
 if in_image; then
   for p in wireplumber NetworkManager bluez; do check "base provides $p" rpm -q "$p"; done

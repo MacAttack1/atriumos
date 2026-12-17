@@ -1,0 +1,15 @@
+// AtriumOS: the Gaming Mode launcher turns on InputPlumber's device management, sets the
+// controller's intercept mode and loads a profile for the volume keys. InputPlumber's policy
+// asks for an admin password for these, and Gaming Mode has no password prompt, so they are
+// allowed for the person at the device (an active local session) and nobody else.
+polkit.addRule(function (action, subject) {
+  var allowed = [
+    "org.shadowblip.InputPlumber.SetManageAllDevices",
+    "org.shadowblip.Input.CompositeDevice.SetInterceptMode",
+    "org.shadowblip.Input.CompositeDevice.SetInterceptActivation",
+    "org.shadowblip.Input.CompositeDevice.LoadProfileFromYaml"
+  ];
+  if (allowed.indexOf(action.id) >= 0 && subject.local && subject.active) {
+    return polkit.Result.YES;
+  }
+});
