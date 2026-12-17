@@ -26,6 +26,15 @@ systemctl enable livesys.service livesys-late.service
 dnf5 install -y --allowerasing anaconda-live libblockdev-{btrfs,lvm,dm} firefox
 mkdir -p /var/lib/rpm-state  # needed by the Anaconda web UI
 
+# On image-based systems /mnt is a symlink to /var/mnt. Anaconda before 46.12 runs
+# "systemd-tmpfiles --root=/mnt/sysroot" without resolving it, and systemd-tmpfiles
+# refuses a symlinked root (exit 73), failing every install (fixed upstream in
+# rhinstaller/anaconda 2312ca938). The live session doesn't need the symlink.
+if [ -L /mnt ]; then
+  rm /mnt
+  mkdir /mnt
+fi
+
 mkdir -p /etc/anaconda/profile.d
 cat > /etc/anaconda/profile.d/atriumos.conf <<EOF
 [Profile]
