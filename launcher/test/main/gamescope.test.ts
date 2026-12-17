@@ -95,4 +95,49 @@ describe("Gamescope", () => {
     expect(await g.findWindowByClass("steam")).toBe(20);
     expect(await g.findWindowByClass("nope")).toBeNull();
   });
+
+  // Steam marks its own windows with gamescope's reserved app id 769, which the launcher also
+  // uses; Big Picture would then take the screen. Other windows claiming 769 are moved to 7769.
+  describe("retagSteamWindows", () => {
+    const focusable = (ids: number[]) => ({ code: 0, stdout: `GAMESCOPE_FOCUSABLE_WINDOWS(CARDINAL) = ${ids.join(", ")}\n` });
+    function world(steamGame: Record<number, string>, ids = [42, 100, 200]) {
+      const calls: string[][] = [];
+      const run: Runner = async (_cmd, args) => {
+        calls.push(args);
+        if (args.includes("GAMESCOPE_FOCUSABLE_WINDOWS")) return { ...focusable(ids), stderr: "" };
+        const id = Number(args[args.indexOf("-id") + 1]);
+        if (args.includes("-set")) return { code: 0, stdout: "", stderr: "" };
+        const v = steamGame[id];
+        if (v === "fail") return { code: 1, stdout: "", stderr: "BadWindow" };
+        return { code: 0, stdout: v === undefined ? "STEAM_GAME:  not found.\n" : `STEAM_GAME(CARDINAL) = ${v}\n`, stderr: "" };
+      };
+      return { run, calls, sets: () => calls.filter((a) => a.includes("-set")) };
+    }
+
+    it("moves other windows that claim 769 to 7769, leaving the launcher and games alone", async () => {
+      const w = world({ 42: "769", 100: "769", 200: "620" });
+      const n = await new Gamescope(w.run).retagSteamWindows(42);
+      expect(n).toBe(1);
+      expect(w.sets()).toEqual([["-id", "100", "-f", "STEAM_GAME", "32c", "-set", "STEAM_GAME", "7769"]]);
+    });
+
+    it("looks at each window once, so a quiet screen costs one xprop per poll", async () => {
+      const w = world({ 100: "769", 200: "620" });
+      const gs = new Gamescope(w.run);
+      await gs.retagSteamWindows(42);
+      w.calls.length = 0;
+      await gs.retagSteamWindows(42);
+      expect(w.calls).toHaveLength(1);
+    });
+
+    it("a window whose read failed is tried again next poll", async () => {
+      const steamGame: Record<number, string> = { 100: "fail" };
+      const w = world(steamGame, [42, 100]);
+      const gs = new Gamescope(w.run);
+      expect(await gs.retagSteamWindows(42)).toBe(0);
+      steamGame[100] = "769";
+      expect(await gs.retagSteamWindows(42)).toBe(1);
+    });
+  });
 });
+

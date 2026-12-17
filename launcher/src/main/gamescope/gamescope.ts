@@ -1,6 +1,8 @@
 import type { Runner } from "../exec";
 
 export const OVERLAY_APP_ID = 769;
+/** Where Steam's own windows are moved so they stop competing with the launcher for 769. */
+export const STEAM_RETAG_APP_ID = 7769;
 
 const TIMEOUT_MS = 2000;
 
@@ -64,6 +66,31 @@ export class Gamescope {
       .map((s) => s.trim())
       .filter((s) => /^\d+$/.test(s))
       .map(Number);
+  }
+
+  /** Windows already looked at by retagSteamWindows (ids are not reused within a session). */
+  private readonly seenWindows = new Set<number>();
+
+  /**
+   * Steam marks its windows with app id 769, the one gamescope shows as the base layer and the
+   * launcher uses; once Big Picture opens (after an update, say) it takes the screen. Every other
+   * window claiming 769 is moved to 7769. Each window is read once. Returns how many were moved.
+   */
+  async retagSteamWindows(launcherWindowId: number): Promise<number> {
+    const ids = await this.readCardinals(["-root"], "GAMESCOPE_FOCUSABLE_WINDOWS");
+    if (!ids) return 0;
+    let moved = 0;
+    for (const id of ids) {
+      if (id === launcherWindowId || this.seenWindows.has(id)) continue;
+      const appIds = await this.readCardinals(this.win(id), "STEAM_GAME");
+      if (appIds === null) continue; // unknown: look again next time
+      this.seenWindows.add(id);
+      if (appIds[0] === OVERLAY_APP_ID) {
+        await this.set(this.win(id), "STEAM_GAME", [STEAM_RETAG_APP_ID]);
+        moved++;
+      }
+    }
+    return moved;
   }
 
   /** App ids gamescope can focus; null when the read failed or timed out (not the same as "none"). */

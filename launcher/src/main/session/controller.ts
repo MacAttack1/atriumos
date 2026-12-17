@@ -138,6 +138,7 @@ export class SessionController {
     if (this.ticking) return;
     this.ticking = true;
     try {
+      try { await this.d.gamescope.retagSteamWindows(this.d.windowId); } catch (e) { console.error("atrium: retagSteamWindows failed", e); }
       const s = this.state;
       const appId = this.appId;
       const tok = this.token;
