@@ -6,7 +6,7 @@ import { parseVdf, vdfGet } from "../steam/vdf";
 const ACTIVE = 2 | 256 | 512 | 1024 | 1048576;
 
 export class SteamDownloads {
-  private last = new Map<string, { bytes: number; at: number }>();
+  private last = new Map<string, { bytes: number; at: number; total: number | null }>();
   private done = new Map<string, DownloadItem>();
   private listed = new Set<string>();
 
@@ -36,7 +36,7 @@ export class SteamDownloads {
         const installed = (flags & 4) !== 0;
         if (installed && (flags & ACTIVE) === 0) {
           if (this.listed.has(id) && !this.done.has(id)) {
-            this.done.set(id, { gameId: id, store: "steam", title: name, state: "done", bytesDone: this.last.get(id)?.bytes ?? 0, bytesTotal: null, bytesPerSec: null });
+            this.done.set(id, { gameId: id, store: "steam", title: name, state: "done", bytesDone: this.last.get(id)?.total ?? 0, bytesTotal: this.last.get(id)?.total ?? null, bytesPerSec: null });
           }
           continue;
         }
@@ -47,7 +47,8 @@ export class SteamDownloads {
         const prev = this.last.get(id);
         let bytesPerSec: number | null = null;
         if (prev && at > prev.at && bytesDone >= prev.bytes) bytesPerSec = Math.round(((bytesDone - prev.bytes) * 1000) / (at - prev.at));
-        this.last.set(id, { bytes: bytesDone, at });
+        this.last.set(id, { bytes: bytesDone, at, total: total > 0 ? total : this.last.get(id)?.total ?? null });
+        this.done.delete(id);
         this.listed.add(id);
         items.push({ gameId: id, store: "steam", title: name, state, bytesDone, bytesTotal: total > 0 ? total : null, bytesPerSec });
       }

@@ -61,4 +61,22 @@ describe("SteamDownloads", () => {
     const d = new SteamDownloads(() => ROOT, memFs({ [mf("1493710")]: manifest("1493710", "Proton Experimental", 6), [mf("5")]: manifest("5", "Steam Linux Runtime 3", 6) }), () => 0);
     expect(await d.poll()).toEqual([]);
   });
+  it("a done item reports its full size and has no speed", async () => {
+    const files: Record<string, string> = { [mf("620")]: manifest("620", "Portal 2", 1026, 900, 1000) };
+    const d = new SteamDownloads(() => ROOT, memFs(files), () => 0);
+    await d.poll();
+    files[mf("620")] = manifest("620", "Portal 2", 4);
+    expect((await d.poll())[0]).toMatchObject({ state: "done", bytesDone: 1000, bytesTotal: 1000, bytesPerSec: null });
+  });
+  it("a finished game that downloads again appears once", async () => {
+    const files: Record<string, string> = { [mf("620")]: manifest("620", "Portal 2", 1026, 900, 1000) };
+    const d = new SteamDownloads(() => ROOT, memFs(files), () => 0);
+    await d.poll();
+    files[mf("620")] = manifest("620", "Portal 2", 4);
+    await d.poll();
+    files[mf("620")] = manifest("620", "Portal 2", 1030, 10, 500);
+    const items = await d.poll();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ state: "downloading", bytesTotal: 500 });
+  });
 });
