@@ -52,11 +52,11 @@ beforeEach(() => { updateState = { kind: "upToDate", current: CUR, checkedAt: 1 
 afterEach(() => cleanup());
 
 describe("App", () => {
-  it("shows the AtriumOS wordmark and the three tabs in order", async () => {
+  it("shows the AtriumOS wordmark and the four tabs in order", async () => {
     render(<App />);
     expect(screen.getByText("AtriumOS")).toBeTruthy();
     const tabs = screen.getAllByRole("tab").map((t) => t.textContent);
-    expect(tabs).toEqual(["Home", "Library", "Settings"]);
+    expect(tabs).toEqual(["Home", "Library", "Downloads", "Settings"]);
     await screen.findByRole("heading", { name: "Portal 2" });
   });
 
@@ -76,7 +76,7 @@ describe("App", () => {
     expect(api.launch).toHaveBeenCalledWith("steam:620");
   });
 
-  it("tabNext shows Library with 3 cards; tabPrev and home go back", async () => {
+  it("downloads tab appears between Library and Settings; tabNext, tabPrev and home navigate", async () => {
     render(<App />);
     await screen.findByRole("heading", { name: "Portal 2" });
     press("tabNext");
@@ -84,10 +84,12 @@ describe("App", () => {
     expect(screen.getAllByTestId("game-card")).toHaveLength(3);
     expect(screen.getAllByText("Steam").length).toBeGreaterThanOrEqual(3);
     press("tabNext");
+    expect(screen.getByRole("tab", { name: "Downloads" }).getAttribute("aria-selected")).toBe("true");
+    press("tabNext");
     expect(screen.getByRole("tab", { name: "Settings" }).getAttribute("aria-selected")).toBe("true");
     press("tabNext");
     expect(screen.getByRole("tab", { name: "Settings" }).getAttribute("aria-selected")).toBe("true");
-    press("tabPrev");
+    press("tabPrev", "tabPrev");
     expect(screen.getByRole("tab", { name: "Library" }).getAttribute("aria-selected")).toBe("true");
     press("home");
     expect(screen.getByRole("tab", { name: "Home" }).getAttribute("aria-selected")).toBe("true");
@@ -339,7 +341,7 @@ describe("App", () => {
   it("Settings: accent swatches persist to localStorage and set --accent; shows the release version", async () => {
     render(<App />);
     await screen.findByRole("heading", { name: "Portal 2" });
-    press("tabNext", "tabNext");
+    press("tabNext", "tabNext", "tabNext");
     expect(await screen.findByText("0.1.0")).toBeTruthy();
     const swatches = screen.getAllByTestId("swatch");
     expect(swatches).toHaveLength(6);
@@ -355,7 +357,7 @@ describe("App", () => {
     fake(GAMES, { installed: true, signedIn: false, running: true });
     render(<App />);
     await screen.findByRole("heading", { name: "Portal 2" });
-    press("tabNext", "tabNext");
+    press("tabNext", "tabNext", "tabNext");
     expect(focused()?.textContent).toBe("Connect Steam");
     press("accept");
     expect(api.connectSteam).toHaveBeenCalled();
@@ -380,7 +382,7 @@ describe("App", () => {
   describe("updates", () => {
     const toSettings = async () => {
       await screen.findByRole("heading", { name: "Portal 2" });
-      press("tabNext", "tabNext");
+      press("tabNext", "tabNext", "tabNext");
     };
 
     it("downloaded: Home banner, accept opens Settings on Updates, Restart to update restarts", async () => {
@@ -476,7 +478,7 @@ describe("App while Steam sign-in is open (N1)", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "Portal 2" });
     // Open Settings and press its Connect Steam row via the real path.
-    press("tabNext", "tabNext");
+    press("tabNext", "tabNext", "tabNext");
     await waitFor(() => expect(screen.getByRole("tab", { name: "Settings" }).getAttribute("aria-selected")).toBe("true"));
     const connectBtn = await screen.findAllByText("Connect Steam");
     fireEvent.click(connectBtn[0]);
@@ -580,7 +582,8 @@ describe("Steam library: filters, install, connect", () => {
     expect(focused()?.textContent).toBe("View downloads");
     press("accept");
     expect(screen.queryByTestId("game-page")).toBeNull();
-    expect(screen.getAllByRole("tab").every((t) => t.getAttribute("aria-selected") === "false")).toBe(true);
+    expect(screen.getByRole("tab", { name: "Downloads" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByTestId("downloads")).toBeTruthy();
   });
 
   it("see all your Steam games connects the library and reloads", async () => {
@@ -639,7 +642,7 @@ describe("Steam library: filters, install, connect", () => {
     fake(GAMES, { installed: true, signedIn: false, running: false });
     render(<App />);
     await screen.findByRole("heading", { name: "Portal 2" });
-    press("tabNext", "tabNext");
+    press("tabNext", "tabNext", "tabNext");
     await screen.findByText("Sign in to Steam first.");
   });
 
@@ -648,7 +651,7 @@ describe("Steam library: filters, install, connect", () => {
     api.steamLibraryState.mockResolvedValue({ connected: true, lastSync: Math.floor(Date.now() / 1000) - 300 });
     render(<App />);
     await screen.findByRole("heading", { name: "Portal 2" });
-    press("tabNext", "tabNext");
+    press("tabNext", "tabNext", "tabNext");
     await screen.findByText(/Connected · Synced 5 minutes ago/);
     press("up");
     expect(focused()?.textContent).toBe("Disconnect");

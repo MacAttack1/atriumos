@@ -50,3 +50,40 @@ export function syncedText(unixSeconds: number | null | undefined, now = Date.no
   if (s < 86_400) return plural(Math.floor(s / 3600), "hour");
   return plural(Math.floor(s / 86_400), "day");
 }
+
+const GIB = 1024 ** 3;
+const MIB = 1024 ** 2;
+
+/** Binary units with one decimal, like Steam shows: "12.3 GB", "850.0 MB". */
+export function formatBytes(bytes: number): string {
+  if (bytes >= GIB) return `${(bytes / GIB).toFixed(1)} GB`;
+  return `${(bytes / MIB).toFixed(1)} MB`;
+}
+
+/** "24.0 MB/s", or null when the speed is unknown or zero. */
+export function formatSpeed(bytesPerSec: number | null): string | null {
+  if (!bytesPerSec || bytesPerSec <= 0) return null;
+  return `${formatBytes(bytesPerSec)}/s`;
+}
+
+/** "about 12 min", "about 2 h 5 min", "less than a minute"; null when it cannot be known. */
+export function formatTimeLeft(bytesDone: number, bytesTotal: number | null, bytesPerSec: number | null): string | null {
+  if (!bytesTotal || !bytesPerSec || bytesPerSec <= 0) return null;
+  const seconds = Math.max(0, bytesTotal - bytesDone) / bytesPerSec;
+  const minutes = Math.ceil(seconds / 60);
+  if (minutes < 1) return "less than a minute";
+  if (minutes < 60) return `about ${minutes} min`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m === 0 ? `about ${h} h` : `about ${h} h ${m} min`;
+}
+
+/** "12.3 GB of 40.1 GB", or just the amount done when the total is unknown. */
+export function formatProgress(bytesDone: number, bytesTotal: number | null): string {
+  return bytesTotal ? `${formatBytes(bytesDone)} of ${formatBytes(bytesTotal)}` : formatBytes(bytesDone);
+}
+
+/** "312 GB" for a whole-number free-space figure. */
+export function formatCapacity(bytes: number): string {
+  return `${Math.round(bytes / GIB)} GB`;
+}

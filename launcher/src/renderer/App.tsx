@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Game, InputAction, InstallResult, ReleaseInfo, SessionState, SteamLibraryState, SteamState, SystemStatus, UpdateState } from "../shared/types";
 import { applyAccent, loadAccent, saveAccent } from "./accent";
 import { useInput } from "./input/useInput";
-import { bind, type Handler, type InputSlot } from "./nav/bind";
+import type { Handler } from "./nav/bind";
+import { Downloads } from "./views/Downloads";
 import { GamePage } from "./views/GamePage";
 import { Home } from "./views/Home";
 import { InGamePanel } from "./views/InGamePanel";
@@ -18,12 +19,6 @@ const UPDATE_POLL_MS = 30 * 60_000;
 /** A failed or busy re-check must not hide an update that is already staged. */
 const keepStaged = (prev: UpdateState | null, next: UpdateState): UpdateState =>
   prev?.kind === "downloaded" && (next.kind === "error" || next.kind === "busy") ? prev : next;
-
-/** Stands in for the Downloads view (Task 8): swallows input so the unmounted view's handler never fires. */
-function DownloadsPlaceholder({ input }: { input: InputSlot }) {
-  bind(input, () => true);
-  return <main className="view" />;
-}
 
 export function App() {
   const api = window.atrium;
@@ -238,7 +233,7 @@ export function App() {
       ) : tab === "Library" ? (
         <Library key="library" input={viewSlot} games={list} steam={steam} lib={lib} onOpen={setPage} onConnect={connect} onConnectLibrary={connectLibrary} />
       ) : tab === "Downloads" ? (
-        <DownloadsPlaceholder key="downloads" input={viewSlot} />
+        <Downloads key="downloads" input={viewSlot} games={list} load={loadDownloads} />
       ) : (
         <Settings key="settings" input={viewSlot} steam={steam} accent={accent} onAccent={chooseAccent} onConnect={connect}
           lib={lib} onConnectLibrary={connectLibrary} onDisconnectLibrary={disconnectLibrary} release={release}
