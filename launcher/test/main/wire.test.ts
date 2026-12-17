@@ -273,7 +273,9 @@ describe("wireServices: Steam library, installs and downloads", () => {
   const dirs: string[] = [];
   afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
   const tmp = (p: string) => { const d = mkdtempSync(join(tmpdir(), p)); dirs.push(d); return d; };
-  const CACHE = JSON.stringify({ version: 1, fetchedAt: 5, apps: [{ appId: "400", name: "Portal" }, { appId: "620", name: "Portal 2" }] });
+  /** fetchedAt is in ms, like Date.now(). */
+  const FETCHED = 1_765_000_000_000;
+  const CACHE = JSON.stringify({ version: 1, fetchedAt: FETCHED, apps: [{ appId: "400", name: "Portal" }, { appId: "620", name: "Portal 2" }] });
   const web = (over: Partial<NonNullable<WireDeps["steamWeb"]>> = {}) => ({
     fetchJson: vi.fn(() => new Promise<unknown>(() => {})), signedIn: vi.fn(async () => true), clearStorage: vi.fn(async () => {}), ...over,
   });
@@ -310,7 +312,18 @@ describe("wireServices: Steam library, installs and downloads", () => {
     await m.handlers.get("library")!({});
     expect(w.fetchJson).toHaveBeenCalledTimes(1); // coalesced, and only the first call starts one
     expect(m.deps.setInterval).toHaveBeenCalledWith(expect.any(Function), 30 * 60_000);
-    expect(await m.handlers.get("steamLibraryState")!({})).toEqual({ connected: true, lastSync: 5 });
+    expect(await m.handlers.get("steamLibraryState")!({})).toEqual({ connected: true, expired: false, lastSync: FETCHED });
+  });
+
+  it("an expired web session keeps the owned list and reports it expired, not connected", async () => {
+    const ud = userDataWithCache();
+    const fetchJson = vi.fn(async () => ({ rgOwnedApps: [] })); // the cookie is there, the session is dead
+    const m = mk({ userData: ud, steamWeb: web({ fetchJson }) });
+    wireServices(m.win, m.deps);
+    await m.handlers.get("library")!({});
+    await vi.waitFor(() => expect(fetchJson).toHaveBeenCalled());
+    await vi.waitFor(async () => expect(await m.handlers.get("steamLibraryState")!({})).toEqual({ connected: false, expired: true, lastSync: FETCHED }));
+    expect((await m.handlers.get("library")!({})).map((g: Game) => g.id)).toEqual(["steam:620", "steam:10", "steam:400"]);
   });
 
   it("the background refresh fills the cache with mode 0600", async () => {
@@ -412,7 +425,7 @@ describe("wireServices: Steam library, installs and downloads", () => {
     expect(JSON.parse(readFileSync(join(ud, "steam-owned.json"), "utf8")).apps).toEqual([]);
     expect((await m.handlers.get("library")!({})).map((g: Game) => g.id)).toEqual(["steam:620", "steam:10"]);
     vi.mocked(w.signedIn).mockResolvedValue(false);
-    expect(await m.handlers.get("steamLibraryState")!({})).toEqual({ connected: false, lastSync: null });
+    expect(await m.handlers.get("steamLibraryState")!({})).toEqual({ connected: false, expired: false, lastSync: null });
   });
 
   it("disconnectSteamLibrary clears the cache even when the session can't be cleared", async () => {

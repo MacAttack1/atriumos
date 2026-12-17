@@ -57,7 +57,12 @@ export const IPC = { library:"library", launch:"launch", closeGame:"closeGame", 
   restartToUpdate:"restartToUpdate", steamLibraryState:"steamLibraryState", connectSteamLibrary:"connectSteamLibrary",
   disconnectSteamLibrary:"disconnectSteamLibrary", install:"install", downloads:"downloads",
   input:"input", session:"session" } as const;
-export interface SteamLibraryState { connected: boolean; lastSync: number | null }
+/**
+ * connected: the Steam web session works. expired: it stopped working (or its cookie is gone) while an
+ * owned list is still cached; the library keeps that list and offers Reconnect. lastSync: when the owned
+ * list was last fetched, in ms (Date.now()), or null when nothing is cached.
+ */
+export interface SteamLibraryState { connected: boolean; expired: boolean; lastSync: number | null }
 export type InstallResult = "queued" | "dialog" | "alreadyQueued";
 
 export type DownloadState = "queued" | "downloading" | "paused" | "done" | "failed";

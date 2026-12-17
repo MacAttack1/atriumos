@@ -1,4 +1,4 @@
-import type { DownloadItem, DownloadsSnapshot, Game } from "../../shared/types";
+import type { DownloadItem, DownloadsSnapshot, Game, SteamLibraryState } from "../../shared/types";
 import { drives, type StatFs } from "../downloads/drives";
 import { SteamDownloads } from "../downloads/steam";
 import type { SteamClient } from "./client";
@@ -115,8 +115,16 @@ export class SteamService {
     return this.refreshing;
   }
 
-  async state(): Promise<{ connected: boolean; lastSync: number | null }> {
-    return { connected: await this.web.connected(), lastSync: await this.lastSync() };
+  /**
+   * connected: a login cookie exists and the last refresh did not find the session dead.
+   * expired: not connected, but an owned list is still cached (the session died or its cookie went
+   * away): the library keeps the list and offers Reconnect.
+   */
+  async state(): Promise<SteamLibraryState> {
+    const web = this.web;
+    const [cookie, dead, lastSync] = await Promise.all([web.connected(), web.expired(), web.lastSync()]);
+    const connected = cookie && !dead;
+    return { connected, expired: !connected && lastSync !== null, lastSync };
   }
 
   /** Shows the Steam web sign-in; on success the owned list is fetched before this resolves. */
@@ -184,17 +192,5 @@ export class SteamService {
       if (free > bestFree) { best = p; bestFree = free; }
     }
     return best;
-  }
-
-  private async lastSync(): Promise<number | null> {
-    try {
-      const parsed: unknown = JSON.parse((await this.d.readCache()) ?? "null");
-      if (typeof parsed !== "object" || parsed === null) return null;
-      const { fetchedAt, apps } = parsed as { fetchedAt?: unknown; apps?: unknown };
-      // A cleared cache (disconnect) keeps no apps: that is "never synced".
-      return typeof fetchedAt === "number" && Array.isArray(apps) && apps.length > 0 ? fetchedAt : null;
-    } catch {
-      return null;
-    }
   }
 }

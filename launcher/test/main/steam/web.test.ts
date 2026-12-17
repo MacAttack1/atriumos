@@ -22,6 +22,10 @@ function make(opts: {
   signedIn?: boolean;
   fail?: boolean;
   badItems?: boolean;
+  /** Ids GetItems does not return at all (unknown to the store). */
+  unknown?: number[];
+  /** 1-based GetItems call numbers that fail. */
+  failCalls?: number[];
 }): Harness {
   const itemCalls: number[][] = [];
   let written: string | undefined;
@@ -37,9 +41,10 @@ function make(opts: {
         const ids = idsOf(url);
         itemCalls.push(ids);
         if (opts.badItems) return { nope: true };
+        if (opts.failCalls?.includes(itemCalls.length)) throw new Error("Steam 502");
         return {
           response: {
-            store_items: ids.map((id) => {
+            store_items: ids.filter((id) => !opts.unknown?.includes(id)).map((id) => {
               const t = opts.types?.[id] ?? { type: 0, name: `Game ${id}` };
               return { appid: id, type: t.type, name: t.name };
             }),
@@ -55,6 +60,8 @@ function make(opts: {
   };
   return { lib: new SteamWebLibrary(deps), itemCalls, written: () => written };
 }
+
+const file = (h: Harness) => JSON.parse(h.written()!);
 
 describe("SteamWebLibrary", () => {
   it("refresh reads owned ids, looks up names, keeps games only, and caches", async () => {
@@ -104,11 +111,60 @@ describe("SteamWebLibrary", () => {
     expect(h.written()).toBeUndefined();
   });
 
-  it("a malformed name batch fails the refresh and leaves the cache unchanged", async () => {
+  it("a malformed name batch keeps the cached games and looks those ids up again next time", async () => {
     const cached = [{ appId: "620", name: "Portal 2" }];
     const h = make({ owned: [620, 400], cache: cached, badItems: true });
     expect(await h.lib.refresh()).toEqual(cached);
-    expect(h.written()).toBeUndefined();
+    expect(file(h).apps).toEqual(cached);
+    expect(file(h).skipped).toEqual([]);
+  });
+
+  it("a signed-in session whose owned list comes back empty is expired: the cache is kept", async () => {
+    const cached = [{ appId: "620", name: "Portal 2" }];
+    const h = make({ owned: [], cache: cached, signedIn: true });
+    expect(await h.lib.refresh()).toEqual(cached);
+    expect(await h.lib.owned()).toEqual(cached);
+    expect(await h.lib.expired()).toBe(true);
+    expect(await h.lib.lastSync()).toBe(1); // the last successful fetch, not now
+  });
+
+  it("a successful refresh after an expired one clears the expired mark", async () => {
+    const cached = [{ appId: "620", name: "Portal 2" }];
+    const h = make({ owned: [], cache: cached, signedIn: true });
+    await h.lib.refresh();
+    expect(await h.lib.expired()).toBe(true);
+    const h2 = make({ owned: [620], cache: h.written()!, signedIn: true });
+    await h2.lib.refresh();
+    expect(await h2.lib.expired()).toBe(false);
+    expect(await h2.lib.lastSync()).toBe(1234);
+  });
+
+  it("an empty owned list with an empty cache is not expired (nothing owned yet)", async () => {
+    const h = make({ owned: [], signedIn: true });
+    expect(await h.lib.refresh()).toEqual([]);
+    expect(await h.lib.expired()).toBe(false);
+  });
+
+  it("non-games and unknown ids are skipped and never looked up again", async () => {
+    const h = make({ owned: [1, 2, 3], types: { 2: { type: 6, name: "Soundtrack" } }, unknown: [3] });
+    expect(await h.lib.refresh()).toEqual([{ appId: "1", name: "Game 1" }]);
+    expect(file(h).skipped.sort()).toEqual(["2", "3"]);
+    h.itemCalls.length = 0;
+    expect(await h.lib.refresh()).toEqual([{ appId: "1", name: "Game 1" }]);
+    expect(h.itemCalls).toEqual([]);
+  });
+
+  it("a failed later batch keeps the batches that worked and retries only its ids", async () => {
+    const owned = Array.from({ length: 250 }, (_, i) => i + 1);
+    const h = make({ owned, failCalls: [2] });
+    const apps = await h.lib.refresh();
+    expect(apps).toHaveLength(150);
+    expect(file(h).apps).toHaveLength(150);
+    expect(file(h).skipped).toEqual([]);
+    h.itemCalls.length = 0;
+    const again = make({ owned, cache: h.written()! });
+    expect(await again.lib.refresh()).toHaveLength(250);
+    expect(again.itemCalls).toEqual([Array.from({ length: 100 }, (_, i) => i + 101)]);
   });
 
   it("owned returns the cache, and an empty list when missing or unparsable", async () => {
