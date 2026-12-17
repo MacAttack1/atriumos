@@ -292,6 +292,22 @@ describe("App", () => {
     await waitFor(() => expect(api.library.mock.calls.length).toBe(before + 1));
   });
 
+  it("an owned game that is not installed never appears on Home", async () => {
+    const owned: Game = { ...game("70", "Aardvark Quest"), installed: false, sizeBytes: undefined };
+    fake([owned, game("440", "Zed Fortress")]);
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Zed Fortress" })).toBeTruthy();
+    expect(screen.queryByText("Aardvark Quest")).toBeNull();
+    expect(document.querySelector("img[src*='70p']")).toBeNull();
+  });
+
+  it("Home shows the empty state when only owned, not installed, games exist", async () => {
+    fake([{ ...game("70", "Aardvark Quest", 5000), installed: false }]);
+    render(<App />);
+    expect(await screen.findByText("No games installed yet")).toBeTruthy();
+    expect(screen.queryByText("Aardvark Quest")).toBeNull();
+  });
+
   it("an empty library with signedIn:false focuses Connect Steam", async () => {
     fake([], { installed: true, signedIn: false, running: false });
     render(<App />);

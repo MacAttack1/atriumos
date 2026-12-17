@@ -42,9 +42,12 @@ export interface SteamServiceDeps {
   clearInterval: (h: unknown) => void;
 }
 
-/** A download has really begun (R1): Steam reports it downloading, or knows its size. */
+/**
+ * A download has really begun: Steam has filled in the bytes. The manifest the installer writes
+ * already reads as "downloading" (StateFlags 1026) with no bytes, so the state alone says nothing.
+ */
 function started(item: DownloadItem | undefined): boolean {
-  return !!item && (item.state === "downloading" || (item.bytesTotal ?? 0) > 0);
+  return !!item && ((item.bytesTotal ?? 0) > 0 || item.bytesDone > 0);
 }
 
 const isSdCard = (p: string) => p.startsWith("/run/media/");
@@ -127,9 +130,13 @@ export class SteamService {
     // A refresh still running must not write the owned list back, nor be shared by the next one.
     this.epoch++;
     this.refreshing = null;
-    await this.d.web.clearStorage();
-    await this.web.clear();
-    this.lastLibrary = this.lastLibrary.filter((g) => g.installed);
+    try {
+      await this.d.web.clearStorage();
+    } finally {
+      // The owned list is forgotten even when the session could not be cleared.
+      this.lastLibrary = this.lastLibrary.filter((g) => g.installed);
+      await this.web.clear();
+    }
   }
 
   async install(gameId: string): Promise<InstallResult> {

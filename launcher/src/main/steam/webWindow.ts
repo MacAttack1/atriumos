@@ -21,7 +21,22 @@ export function isSteamUrl(url: string): boolean {
   return ["steampowered.com", "steamcommunity.com"].some((d) => h === d || h.endsWith(`.${d}`));
 }
 
-const steamSession = () => session.fromPartition(STEAM_WEB_PARTITION);
+let hardened = false;
+
+/**
+ * The persist:steam-web session. The first use hardens it: no permission (camera, notifications,
+ * ...) is ever granted and no download is ever saved.
+ */
+function steamSession(): Electron.Session {
+  const ses = session.fromPartition(STEAM_WEB_PARTITION);
+  if (!hardened) {
+    hardened = true;
+    ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+    ses.setPermissionCheckHandler(() => false);
+    ses.on("will-download", (e, item) => { e.preventDefault(); item.cancel(); });
+  }
+  return ses;
+}
 
 async function hasLoginCookie(): Promise<boolean> {
   const cookies = await withTimeout(steamSession().cookies.get({ url: STORE_URL, name: LOGIN_COOKIE }), COOKIE_TIMEOUT_MS, "Steam cookie read");
@@ -54,15 +69,16 @@ export const steamWebAccess: SteamWebAccess = {
  * false when the window closes first, on close(), or after 10 minutes.
  */
 export async function openSteamWebSignIn(): Promise<SignInWindow> {
+  steamSession(); // hardened before the window's first request
   const win = new BrowserWindow({
     fullscreen: true,
     frame: false,
     backgroundColor: "#0E1014",
     webPreferences: { partition: STEAM_WEB_PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
-  const block = (e: { preventDefault(): void }, url: string) => { if (!isSteamUrl(url)) e.preventDefault(); };
-  win.webContents.on("will-navigate", block);
-  win.webContents.on("will-redirect", block);
+  // Only the page itself is held to Steam's hosts; a redirect inside an embedded frame (a captcha) is left alone.
+  win.webContents.on("will-navigate", (e) => { if (!isSteamUrl(e.url)) e.preventDefault(); });
+  win.webContents.on("will-redirect", (e) => { if (e.isMainFrame && !isSteamUrl(e.url)) e.preventDefault(); });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
 
   let settle: (ok: boolean) => void = () => {};

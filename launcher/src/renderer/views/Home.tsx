@@ -20,7 +20,9 @@ interface Props {
   onOpenUpdates?: () => void;
 }
 
-export function Home({ input, games, steam, update, onPlay, onOpen, onConnect, onOpenUpdates }: Props) {
+export function Home({ input, games: all, steam, update, onPlay, onOpen, onConnect, onOpenUpdates }: Props) {
+  // Home is for playing: owned games that are not installed appear only in the Library.
+  const games = all.filter((g) => g.installed);
   const banner = update?.kind === "downloaded" && !!onOpenUpdates;
   const hero = featured(games);
   const recent = games.filter((g) => g.lastPlayed).sort(byRecent).slice(0, 10);

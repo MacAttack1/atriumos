@@ -305,13 +305,18 @@ export class SessionController {
   async connectSteamLibrary(openWindow: () => Promise<{ windowId: number; done: Promise<boolean>; close(): void }>): Promise<boolean> {
     let win: { windowId: number; done: Promise<boolean>; close(): void } | null = null;
     let ok = false;
-    await this.frame({
-      pass: false,
-      cancelOnBack: true,
-      find: async () => { win = await openWindow(); return win.windowId; },
-      onCancel: () => win?.close(),
-      run: async () => { ok = (await win!.done) === true; },
-    });
+    try {
+      await this.frame({
+        pass: false,
+        cancelOnBack: true,
+        find: async () => { win = await openWindow(); return win.windowId; },
+        onCancel: () => win?.close(),
+        run: async () => { ok = (await win!.done) === true; },
+      });
+    } finally {
+      // Never leave the window up (focusing it may have failed); close() is idempotent.
+      (win as { close(): void } | null)?.close();
+    }
     return ok;
   }
 

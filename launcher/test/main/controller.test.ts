@@ -496,6 +496,15 @@ describe("SessionController.connectSteamLibrary and showSteamInstallDialog", () 
     }
   });
 
+  it("connectSteamLibrary closes the web window when focusing it fails", async () => {
+    const { c, gamescope } = mk();
+    gamescope.focusWindow.mockRejectedValueOnce(new Error("xprop gone"));
+    const w = webWindow();
+    await expect(c.connectSteamLibrary(async () => w.win)).rejects.toThrow("xprop gone");
+    expect(w.close).toHaveBeenCalled();
+    expect(c.busy).toBe(false);
+  });
+
   it("connectSteamLibrary does nothing in game", async () => {
     const { c, gamescope } = mk();
     c.state = { kind: "inGame", gameId: "steam:620" };

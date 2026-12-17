@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { EventEmitter } from "node:events";
 import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { wireServices, type WireDeps } from "../../src/main/wire";
 import { IPC, type Game } from "../../src/shared/types";
 
@@ -332,7 +332,12 @@ describe("wireServices: Steam library, installs and downloads", () => {
     const { home, root } = steamHome([internal2, "/run/media/deck/sd"]);
     const free: Record<string, number> = { [root]: 10, [internal2]: 20, "/run/media/deck/sd": 99 };
     const statfs = vi.fn(async (p: string) => ({ bavail: free[p], bsize: 4096, blocks: free[p] * 10 + 1 }));
-    const m = mk({ homedir: home, exists: existsSync, userData: userDataWithCache(), steamWeb: web(), statfs, sleep: async () => {} });
+    // Steam picks the manifest up at once and fills in the size.
+    const writeFile = async (p: string, text: string, mode: number) => {
+      mkdirSync(dirname(p), { recursive: true });
+      writeFileSync(p, text.replace('"BytesToDownload"\t\t"0"', '"BytesToDownload"\t\t"1000"'), { mode });
+    };
+    const m = mk({ homedir: home, exists: existsSync, userData: userDataWithCache(), steamWeb: web(), statfs, sleep: async () => {}, writeFile });
     wireServices(m.win, m.deps);
     expect(await m.handlers.get("install")!({}, "steam:400")).toBe("queued");
     const written = readFileSync(join(internal2, "steamapps/appmanifest_400.acf"), "utf8");
@@ -340,6 +345,28 @@ describe("wireServices: Steam library, installs and downloads", () => {
     expect(existsSync(join(root, "steamapps/appmanifest_400.acf"))).toBe(false);
     await expect(m.handlers.get("install")!({}, "steam:999")).rejects.toThrow();
     await expect(m.handlers.get("install")!({}, "epic:400")).rejects.toThrow();
+  });
+
+  it("install shows Steam's install dialog when no download starts", async () => {
+    const { home, root } = steamHome();
+    // gamescope lists window 5, whose class is steam; Steam is not installed, so restarts do nothing.
+    const run = vi.fn(async (cmd: string, args: string[]) => {
+      if (cmd === "which") return { code: 1, stdout: "", stderr: "" };
+      if (args.includes("GAMESCOPE_FOCUSABLE_WINDOWS")) return { code: 0, stdout: "GAMESCOPE_FOCUSABLE_WINDOWS(CARDINAL) = 5\n", stderr: "" };
+      if (args.includes("WM_CLASS")) return { code: 0, stdout: 'WM_CLASS(STRING) = "steamwebhelper", "steam"\n', stderr: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    });
+    const m = mk({ homedir: home, exists: existsSync, userData: userDataWithCache(), steamWeb: web(), run: run as never,
+      statfs: async () => ({ bavail: 1, bsize: 1, blocks: 1 }), sleep: async () => {} });
+    const w = wireServices(m.win, m.deps);
+    const p = m.handlers.get("install")!({}, "steam:400");
+    // The manifest stays as written (no bytes): the dialog opens and is framed above the launcher.
+    await vi.waitFor(() => expect(m.spawn).toHaveBeenCalledWith("steam", ["steam://install/400"]));
+    await vi.waitFor(() => expect(run.mock.calls.some(([, a]) => a.includes("GAMESCOPECTRL_BASELAYER_WINDOW") && a.includes("5"))).toBe(true));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(existsSync(join(root, "steamapps/appmanifest_400.acf"))).toBe(true);
+    await w.controller.onInput("home"); // Guide closes the dialog
+    expect(await p).toBe("dialog");
   });
 
   it("launch ignores a game that is owned but not installed", async () => {
@@ -386,6 +413,14 @@ describe("wireServices: Steam library, installs and downloads", () => {
     expect((await m.handlers.get("library")!({})).map((g: Game) => g.id)).toEqual(["steam:620", "steam:10"]);
     vi.mocked(w.signedIn).mockResolvedValue(false);
     expect(await m.handlers.get("steamLibraryState")!({})).toEqual({ connected: false, lastSync: null });
+  });
+
+  it("disconnectSteamLibrary clears the cache even when the session can't be cleared", async () => {
+    const ud = userDataWithCache();
+    const m = mk({ userData: ud, steamWeb: web({ clearStorage: vi.fn(async () => { throw new Error("busy"); }) }) });
+    wireServices(m.win, m.deps);
+    await expect(m.handlers.get("disconnectSteamLibrary")!({})).rejects.toThrow("busy");
+    expect(JSON.parse(readFileSync(join(ud, "steam-owned.json"), "utf8")).apps).toEqual([]);
   });
 
   it("connectSteamLibrary opens the sign-in window; input is not sent to the renderer while it is open", async () => {
