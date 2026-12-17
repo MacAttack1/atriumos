@@ -4,6 +4,10 @@ import { SteamDownloads } from "../downloads/steam";
 import { SteamInstaller, type DialogOutcome, type InstallResult } from "./install";
 import { libraryFolders, mergeOwned, type FsApi } from "./library";
 import { SteamWebLibrary } from "./web";
+import { withTimeout } from "../timeout";
+
+/** A manifest read for the install start check gives up after this long (a hung SD card). */
+const MANIFEST_READ_TIMEOUT_MS = 10_000;
 
 /** How often the owned list is refreshed in the background, after the first library() of the session. */
 export const REFRESH_MS = 30 * 60_000;
@@ -68,7 +72,7 @@ export class SteamService {
     this.installer = new SteamInstaller({
       restartSteam: d.restartSteam,
       writeFile: d.writeFile,
-      readFile: (p) => d.fs.readFile(p),
+      readFile: (p) => withTimeout(d.fs.readFile(p), MANIFEST_READ_TIMEOUT_MS, "manifest read"),
       removeFile: d.removeFile,
       exists: (p) => d.fs.exists(p),
       sleep: d.sleep,
