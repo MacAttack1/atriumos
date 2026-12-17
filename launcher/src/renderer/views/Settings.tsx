@@ -67,9 +67,10 @@ export function Settings({ input, steam, accent, onAccent, onConnect, lib, onCon
   const act = () => { action?.run?.(); };
   const changes = useChangelog(update, loadChangelog);
   const canConnect = !!steam && steam.installed && !steam.signedIn;
+  const libActionable = !!lib && (lib.connected || !!steam?.signedIn);
   const rows: FocusItem[][] = [
     canConnect ? [{ id: "connect", onAccept: onConnect }] : [],
-    lib ? [{ id: "library", onAccept: lib.connected ? onDisconnectLibrary : onConnectLibrary }] : [],
+    lib && libActionable ? [{ id: "library", onAccept: lib.connected ? onDisconnectLibrary : onConnectLibrary }] : [],
     ACCENTS.map((a) => ({ id: `accent:${a.color}`, onAccept: () => onAccent(a.color) })),
     [{ id: "update", onAccept: act }],
   ];
@@ -96,8 +97,10 @@ export function Settings({ input, steam, accent, onAccent, onConnect, lib, onCon
               {lib.connected ? "Connected" : "Not connected"}
               {lib.connected && syncedText(lib.lastSync) ? ` · ${syncedText(lib.lastSync)}` : ""}
             </p>
-            <Focusable focused={grid.focusedId === "library"} onAccept={lib.connected ? onDisconnectLibrary : onConnectLibrary}
-              className={`btn${lib.connected ? "" : " btn-primary"}`}>{lib.connected ? "Disconnect" : "Connect"}</Focusable>
+            {libActionable ? (
+              <Focusable focused={grid.focusedId === "library"} onAccept={lib.connected ? onDisconnectLibrary : onConnectLibrary}
+                className={`btn${lib.connected ? "" : " btn-primary"}`}>{lib.connected ? "Disconnect" : "Connect"}</Focusable>
+            ) : <p className="setting-line">Sign in to Steam first.</p>}
           </section>
         )}
 

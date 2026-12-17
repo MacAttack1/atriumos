@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Game, InputAction, InstallResult, ReleaseInfo, SessionState, SteamLibraryState, SteamState, SystemStatus, UpdateState } from "../shared/types";
 import { applyAccent, loadAccent, saveAccent } from "./accent";
 import { useInput } from "./input/useInput";
-import type { Handler } from "./nav/bind";
+import { bind, type Handler, type InputSlot } from "./nav/bind";
 import { GamePage } from "./views/GamePage";
 import { Home } from "./views/Home";
 import { InGamePanel } from "./views/InGamePanel";
@@ -18,6 +18,12 @@ const UPDATE_POLL_MS = 30 * 60_000;
 /** A failed or busy re-check must not hide an update that is already staged. */
 const keepStaged = (prev: UpdateState | null, next: UpdateState): UpdateState =>
   prev?.kind === "downloaded" && (next.kind === "error" || next.kind === "busy") ? prev : next;
+
+/** Stands in for the Downloads view (Task 8): swallows input so the unmounted view's handler never fires. */
+function DownloadsPlaceholder({ input }: { input: InputSlot }) {
+  bind(input, () => true);
+  return <main className="view" />;
+}
 
 export function App() {
   const api = window.atrium;
@@ -135,7 +141,7 @@ export function App() {
       (e) => { done(); console.error("atrium: connectSteam failed", e); },
     );
   };
-  // The library web sign-in and Steam's install dialog own the input while they are up, like connect().
+  // The library web sign-in owns the input while it is up, like connect().
   const connectLibrary = () => {
     if (connectingRef.current) return;
     connectingRef.current = true;
@@ -152,9 +158,12 @@ export function App() {
       (e) => console.error("atrium: disconnectSteamLibrary failed", e),
     );
   };
-  const install = (g: Game): Promise<InstallResult> => {
-    connectingRef.current = true;
-    return api.install(g.id).finally(() => { connectingRef.current = false; });
+  // Install can take minutes; input is never blocked for it (the main process drops input while Steam's dialog is up).
+  const install = (g: Game): Promise<InstallResult> => api.install(g.id);
+  // A finished download: reload the library and swap the open page for the now-installed game.
+  const installed = (g: Game) => {
+    api.library().then((list) => { setGames(list); setPage((p) => (p && p.id === g.id ? list.find((x) => x.id === g.id) ?? p : p)); },
+      (e) => console.error("atrium: library failed", e));
   };
   const loadDownloads = useCallback(() => api.downloads(), [api]);
   const play = (g: Game) => { void api.launch(g.id); };
@@ -223,13 +232,13 @@ export function App() {
     <div className={`app${quickOpen ? " is-dimmed" : ""}`}>
       <TopBar tab={tab} status={status} onTab={switchTab} />
       {games === null ? <main className="view" aria-busy="true" /> : page ? (
-        <GamePage key={page.id} input={pageSlot} game={page} onPlay={play} onInstall={install} loadDownloads={loadDownloads} onViewDownloads={viewDownloads} />
+        <GamePage key={page.id} input={pageSlot} game={page} onPlay={play} onInstall={install} loadDownloads={loadDownloads} onViewDownloads={viewDownloads} onInstalled={installed} />
       ) : tab === "Home" ? (
         <Home key="home" input={viewSlot} games={list} steam={steam} update={update} onPlay={play} onOpen={setPage} onConnect={connect} onOpenUpdates={openUpdates} />
       ) : tab === "Library" ? (
         <Library key="library" input={viewSlot} games={list} steam={steam} lib={lib} onOpen={setPage} onConnect={connect} onConnectLibrary={connectLibrary} />
       ) : tab === "Downloads" ? (
-        <main className="view" key="downloads" />
+        <DownloadsPlaceholder key="downloads" input={viewSlot} />
       ) : (
         <Settings key="settings" input={viewSlot} steam={steam} accent={accent} onAccent={chooseAccent} onConnect={connect}
           lib={lib} onConnectLibrary={connectLibrary} onDisconnectLibrary={disconnectLibrary} release={release}

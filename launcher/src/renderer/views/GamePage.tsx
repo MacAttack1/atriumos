@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { DownloadItem, DownloadsSnapshot, Game, InstallResult } from "../../shared/types";
 import { Art } from "../components/Art";
 import { Focusable } from "../components/Focusable";
@@ -17,6 +17,8 @@ interface Props {
   onInstall?: (g: Game) => Promise<InstallResult>;
   loadDownloads?: () => Promise<DownloadsSnapshot>;
   onViewDownloads?: () => void;
+  /** The game's download finished; the parent reloads and swaps in the installed game. */
+  onInstalled?: (g: Game) => void;
 }
 
 function progressText(item: DownloadItem): string {
@@ -24,30 +26,44 @@ function progressText(item: DownloadItem): string {
   return `Downloading ${Math.round((item.bytesDone / item.bytesTotal) * 100)}%`;
 }
 
-export function GamePage({ input, game, onPlay, onInstall, loadDownloads, onViewDownloads }: Props) {
+export function GamePage({ input, game, onPlay, onInstall, loadDownloads, onViewDownloads, onInstalled }: Props) {
   const [item, setItem] = useState<DownloadItem | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const startingRef = useRef(false);
+  const onInstalledRef = useRef(onInstalled);
+  onInstalledRef.current = onInstalled;
 
   // While a not-installed game is shown, follow its download; stop when the page goes away.
   useEffect(() => {
     if (game.installed || !loadDownloads) return;
     let live = true;
+    let t: ReturnType<typeof setInterval> | undefined;
     const tick = () => {
       loadDownloads().then(
-        (s) => { if (live) setItem(s.items.find((i) => i.gameId === game.id && ACTIVE.has(i.state)) ?? null); },
+        (s) => {
+          if (!live) return;
+          const mine = s.items.find((i) => i.gameId === game.id);
+          if (mine?.state === "done") { live = false; clearInterval(t); onInstalledRef.current?.(game); return; }
+          setItem(mine && ACTIVE.has(mine.state) ? mine : null);
+        },
         () => {},
       );
     };
     tick();
-    const t = setInterval(tick, DOWNLOADS_POLL_MS);
+    t = setInterval(tick, DOWNLOADS_POLL_MS);
     return () => { live = false; clearInterval(t); };
   }, [game.id, game.installed, loadDownloads]);
 
   const install = () => {
-    if (!onInstall) return;
+    if (!onInstall || startingRef.current) return;
+    startingRef.current = true;
+    setStarting(true);
+    setMessage(null);
+    const settle = (m: string) => { startingRef.current = false; setStarting(false); setMessage(m); };
     onInstall(game).then(
-      () => setMessage("Queued — see Downloads"),
-      () => setMessage("Couldn't start the download."),
+      () => settle("Queued — see Downloads"),
+      () => settle("Couldn't start the download."),
     );
   };
 
@@ -78,7 +94,7 @@ export function GamePage({ input, game, onPlay, onInstall, loadDownloads, onView
             </>
           ) : (
             <>
-              <Focusable focused={grid.focusedId === "install"} onAccept={install} className="btn btn-primary btn-play">Install</Focusable>
+              <Focusable focused={grid.focusedId === "install"} onAccept={install} className="btn btn-primary btn-play">{starting ? "Starting download…" : "Install"}</Focusable>
               {message && <p className="setting-line" role="status">{message}</p>}
             </>
           )}

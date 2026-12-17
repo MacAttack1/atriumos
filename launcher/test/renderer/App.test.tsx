@@ -597,17 +597,50 @@ describe("Steam library: filters, install, connect", () => {
     await waitFor(() => expect(api.steamLibraryState.mock.calls.length).toBe(2));
   });
 
-  it("ignores input while the install request is pending", async () => {
+  it("input still works while install is pending, and repeat presses install once", async () => {
     await openOwned();
     let release!: (r: "queued") => void;
     api.install.mockImplementation(() => new Promise((res) => { release = res; }));
-    press("accept");
-    press("back");
-    expect(screen.getByTestId("game-page")).toBeTruthy();
-    await act(async () => { release("queued"); });
-    await screen.findByText("Queued — see Downloads");
+    press("accept", "accept", "accept");
+    expect(api.install).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Starting download…")).toBeTruthy();
     press("back");
     expect(screen.queryByTestId("game-page")).toBeNull();
+    await act(async () => { release("queued"); });
+  });
+
+  it("a finished download swaps the page to the installed game with Play", async () => {
+    fake(MIXED());
+    const done = { gameId: "steam:70", store: "steam", title: "Aardvark Quest", state: "done", bytesDone: 1, bytesTotal: 1, bytesPerSec: null };
+    api.downloads.mockResolvedValue({ drives: [], items: [done] });
+    await toLibrary();
+    api.library.mockResolvedValue([game("400", "Portal", 1000), game("70", "Aardvark Quest"), owned("90", "Zebra Run")]);
+    press("down", "accept");
+    await waitFor(() => expect(focused()?.textContent).toBe("Play"));
+    const calls = api.downloads.mock.calls.length;
+    await new Promise((r) => setTimeout(r, 1200));
+    expect(api.downloads.mock.calls.length).toBe(calls);
+  });
+
+  it("Accept on the Downloads placeholder does nothing", async () => {
+    fake(MIXED());
+    api.downloads.mockResolvedValue({ drives: [], items: [{ gameId: "steam:70", store: "steam", title: "A", state: "downloading", bytesDone: 1, bytesTotal: 2, bytesPerSec: 1 }] });
+    await toLibrary();
+    press("down", "accept");
+    await screen.findByText("Downloading 50%");
+    press("accept"); // View downloads
+    api.launch.mockClear();
+    press("accept");
+    expect(api.launch).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("game-page")).toBeNull();
+  });
+
+  it("settings offers Library Connect only when Steam is signed in", async () => {
+    fake(GAMES, { installed: true, signedIn: false, running: false });
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    press("tabNext", "tabNext");
+    await screen.findByText("Sign in to Steam first.");
   });
 
   it("settings shows the Steam library row and disconnects", async () => {
