@@ -66,7 +66,7 @@ export const steamWebAccess: SteamWebAccess = {
 /**
  * Steam's web sign-in (the page offers a QR code for the Steam phone app) in a frameless full-screen
  * window with no preload. `done` is true once Steam's login cookie appears (checked every second),
- * false when the window closes first, on close(), or after 10 minutes.
+ * false when the window closes first, its page crashes, on close(), or after 10 minutes.
  */
 export async function openSteamWebSignIn(): Promise<SignInWindow> {
   steamSession(); // hardened before the window's first request
@@ -98,6 +98,11 @@ export async function openSteamWebSignIn(): Promise<SignInWindow> {
     };
   });
   win.on("closed", () => settle(false));
+  // A crashed page would leave a dead window up until the 10 minute limit.
+  win.webContents.on("render-process-gone", (_e, details) => {
+    console.error("atrium: Steam sign-in page is gone", details?.reason);
+    settle(false);
+  });
   win.loadURL(LOGIN_URL).catch((e) => console.error("atrium: Steam sign-in page failed to load", e));
   return { windowId: win.getNativeWindowHandle().readUInt32LE(0), done, close: () => settle(false) };
 }

@@ -1,5 +1,5 @@
 import type { DownloadItem, DownloadsSnapshot, Game, SteamLibraryState } from "../../shared/types";
-import { drives, type StatFs } from "../downloads/drives";
+import { drives, type Stat, type StatFs } from "../downloads/drives";
 import { SteamDownloads } from "../downloads/steam";
 import { SteamInstaller, type DialogOutcome, type InstallResult } from "./install";
 import { libraryFolders, mergeOwned, type FsApi } from "./library";
@@ -39,6 +39,7 @@ export interface SteamServiceDeps {
   writeFile: (path: string, text: string, mode: number) => Promise<void>;
   removeFile: (path: string) => Promise<void>;
   statfs: StatFs;
+  stat: Stat;
   now: () => number;
   sleep: (ms: number) => Promise<void>;
   setInterval: (fn: () => void, ms: number) => unknown;
@@ -177,7 +178,7 @@ export class SteamService {
   async downloads(): Promise<DownloadsSnapshot> {
     const root = this.d.steamRoot();
     const folders = root ? await libraryFolders(root, this.d.fs) : [];
-    return { items: await this.pollItems(), drives: await drives(folders, this.d.statfs) };
+    return { items: await this.pollItems(), drives: await drives(folders, this.d.statfs, this.d.stat) };
   }
 
   stop(): void {

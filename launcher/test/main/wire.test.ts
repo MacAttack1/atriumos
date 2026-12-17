@@ -307,8 +307,7 @@ describe("wireServices: Steam library, installs and downloads", () => {
     // The background refresh never answers (fetchJson hangs); library still returns at once.
     const lib: Game[] = await m.handlers.get("library")!({});
     expect(lib.map((g) => [g.id, g.installed])).toEqual([["steam:620", true], ["steam:10", true], ["steam:400", false]]);
-    await new Promise((r) => setTimeout(r, 0));
-    expect(w.fetchJson).toHaveBeenCalledTimes(1); // first library() of the session starts one refresh
+    await vi.waitFor(() => expect(w.fetchJson).toHaveBeenCalledTimes(1)); // first library() of the session starts one refresh
     await m.handlers.get("library")!({});
     expect(w.fetchJson).toHaveBeenCalledTimes(1); // coalesced, and only the first call starts one
     expect(m.deps.setInterval).toHaveBeenCalledWith(expect.any(Function), 30 * 60_000);

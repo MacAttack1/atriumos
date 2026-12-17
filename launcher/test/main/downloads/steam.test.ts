@@ -19,6 +19,8 @@ function memFs(files: Record<string, string>): FsApi {
   };
 }
 const mf = (id: string) => `${ROOT}/steamapps/appmanifest_${id}.acf`;
+/** A clock that moves 1 s per reading, so every poll is a fresh read (reads within 900 ms are shared). */
+const clock = () => { let t = 0; return () => (t += 1000); };
 
 describe("SteamDownloads", () => {
   it("flags 1026 with bytes reads as downloading with progress", async () => {
@@ -46,7 +48,7 @@ describe("SteamDownloads", () => {
   });
   it("a finished download becomes done and stays listed", async () => {
     const files: Record<string, string> = { [mf("620")]: manifest("620", "Portal 2", 1026, 900, 1000) };
-    const d = new SteamDownloads(() => ROOT, memFs(files), () => 0);
+    const d = new SteamDownloads(() => ROOT, memFs(files), clock());
     await d.poll();
     files[mf("620")] = manifest("620", "Portal 2", 4);
     expect((await d.poll())[0]).toMatchObject({ state: "done", gameId: "steam:620" });
@@ -63,14 +65,14 @@ describe("SteamDownloads", () => {
   });
   it("a done item reports its full size and has no speed", async () => {
     const files: Record<string, string> = { [mf("620")]: manifest("620", "Portal 2", 1026, 900, 1000) };
-    const d = new SteamDownloads(() => ROOT, memFs(files), () => 0);
+    const d = new SteamDownloads(() => ROOT, memFs(files), clock());
     await d.poll();
     files[mf("620")] = manifest("620", "Portal 2", 4);
     expect((await d.poll())[0]).toMatchObject({ state: "done", bytesDone: 1000, bytesTotal: 1000, bytesPerSec: null });
   });
   it("a finished game that downloads again appears once", async () => {
     const files: Record<string, string> = { [mf("620")]: manifest("620", "Portal 2", 1026, 900, 1000) };
-    const d = new SteamDownloads(() => ROOT, memFs(files), () => 0);
+    const d = new SteamDownloads(() => ROOT, memFs(files), clock());
     await d.poll();
     files[mf("620")] = manifest("620", "Portal 2", 4);
     await d.poll();
@@ -78,5 +80,65 @@ describe("SteamDownloads", () => {
     const items = await d.poll();
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ state: "downloading", bytesTotal: 500 });
+  });
+
+  it("callers within 900 ms share one read of the manifests (finding 10)", async () => {
+    const fs = memFs({ [mf("620")]: manifest("620", "Portal 2", 1026, 1000, 9000) });
+    let reads = 0;
+    const readFile = fs.readFile;
+    fs.readFile = async (p) => { reads++; return readFile(p); };
+    let t = 0;
+    const d = new SteamDownloads(() => ROOT, fs, () => t);
+    const [a, b] = await Promise.all([d.poll(), d.poll()]);
+    expect(a).toEqual(b);
+    const once = reads;
+    expect(once).toBeGreaterThan(0);
+    t = 500;
+    await d.poll();
+    expect(reads).toBe(once);
+    t = 1000;
+    await d.poll();
+    expect(reads).toBe(2 * once);
+  });
+
+  it("speed holds between Steam's manifest updates and goes away after 10 s without change (finding 10)", async () => {
+    const files: Record<string, string> = { [mf("620")]: manifest("620", "Portal 2", 1026, 1000, 90000) };
+    let t = 0;
+    const d = new SteamDownloads(() => ROOT, memFs(files), () => t);
+    await d.poll();
+    t = 1000; await d.poll(); // unchanged
+    files[mf("620")] = manifest("620", "Portal 2", 1026, 3000, 90000);
+    t = 2000;
+    expect((await d.poll())[0].bytesPerSec).toBe(1000);
+    t = 3000;
+    expect((await d.poll())[0].bytesPerSec).toBe(1000); // not 0 while Steam has not written new bytes yet
+    t = 12_500;
+    expect((await d.poll())[0].bytesPerSec).toBeNull();
+  });
+
+  it("speed is the average over a sliding window of about 8 s (finding 10)", async () => {
+    const files: Record<string, string> = {};
+    let t = 0;
+    const d = new SteamDownloads(() => ROOT, memFs(files), () => t);
+    const at = async (ms: number, bytes: number) => {
+      files[mf("620")] = manifest("620", "Portal 2", 1026, bytes, 90000);
+      t = ms;
+      return (await d.poll())[0].bytesPerSec;
+    };
+    await at(0, 0);
+    await at(2000, 2000);
+    await at(4000, 6000);
+    expect(await at(6000, 8000)).toBe(Math.round(8000 * 1000 / 6000));
+    expect(await at(12_000, 14_000)).toBe(1000); // from the 4 s sample on: (14000 - 6000) / 8 s
+  });
+
+  it("paused and queued items have no speed", async () => {
+    const files: Record<string, string> = { [mf("620")]: manifest("620", "Portal 2", 1026, 1000, 9000) };
+    let t = 0;
+    const d = new SteamDownloads(() => ROOT, memFs(files), () => t);
+    await d.poll();
+    files[mf("620")] = manifest("620", "Portal 2", 514, 3000, 9000);
+    t = 2000;
+    expect((await d.poll())[0]).toMatchObject({ state: "paused", bytesPerSec: null });
   });
 });

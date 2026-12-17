@@ -1,6 +1,6 @@
 import { promises as fsp } from "node:fs";
 import { dirname, join } from "node:path";
-import type { StatFs } from "./downloads/drives";
+import type { Stat, StatFs } from "./downloads/drives";
 import { Gamescope } from "./gamescope/gamescope";
 import { InputPlumber, type BusLike } from "./input/inputplumber";
 import type { Runner } from "./exec";
@@ -46,6 +46,7 @@ export interface WireDeps {
   /** Opens the Steam web sign-in window (webWindow.ts). */
   openSteamWebSignIn?: () => Promise<SignInWindow>;
   statfs?: StatFs;
+  stat?: Stat;
   sleep?: (ms: number) => Promise<void>;
   /** Writes a Steam app manifest, creating its parent folder. */
   writeFile?: (path: string, text: string, mode: number) => Promise<void>;
@@ -136,7 +137,8 @@ export function wireServices(win: WindowLike, deps: WireDeps): Wired {
     readCache: cache.read, writeCache: cache.write,
     writeFile: deps.writeFile ?? writeFileWithParents,
     removeFile: deps.removeFile ?? removeFile,
-    statfs: deps.statfs ?? ((p: string) => fsp.statfs(p)),
+    statfs: deps.statfs ?? ((p: string) => withTimeout(fsp.statfs(p), FILE_TIMEOUT_MS, "statfs")),
+    stat: deps.stat ?? ((p: string) => withTimeout(fsp.stat(p), FILE_TIMEOUT_MS, "stat")),
     now: deps.now ?? Date.now,
     sleep: deps.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))),
     setInterval: setIv, clearInterval: clearIv,
