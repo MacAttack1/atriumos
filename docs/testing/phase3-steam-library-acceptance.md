@@ -16,7 +16,7 @@ Each item says what to do and what should happen. Mark each one pass or fail in 
 
 **What to do:** Open the launcher. Go to **Settings**, then **Steam library**, then select **Connect**.
 
-**What should happen:** Steam's sign-in page fills the screen and shows a QR code. Open the Steam app on your phone, scan the code, and follow the prompts in the app. The page closes by itself and the launcher comes back. The library then fills with every game you own, including games that are not installed.
+**What should happen:** Steam's sign-in page fills the screen and shows a QR code. Open the Steam app on your phone, scan the code, and follow the prompts in the app. The page closes by itself and the launcher comes back at once. You can use the controller right away. A small "Loading your Steam games…" line shows while the list loads, then the library fills with every game you own, including games that are not installed.
 
 ### 2. Cancel the sign-in
 
@@ -36,7 +36,7 @@ Each item says what to do and what should happen. Mark each one pass or fail in 
 
 **What should happen:** Normally no Steam window appears at all. Open the **Downloads** tab. It shows progress, size, speed, time left and free space for the game. Steam downloads say **Steam manages this download**, and there is no pause or cancel button for them. This is expected. When the download finishes, the game changes to **Playable**.
 
-If Steam's own install dialog appears, it should appear only right after you pressed **Install**. It should then go away by itself, and the launcher should come back. If the dialog stays on screen or you have to close it, that is a fail. Record it.
+If Steam's own install dialog appears, it should appear only right after you pressed **Install** (the launcher first says "Opening Steam’s install window… Press Home to cancel."). It should then go away by itself, and the launcher should come back. Pressing the **Steam** button closes it at any time; the game then is not left behind in **Downloads**. If the dialog stays on screen or you have to close it, that is a fail. Record it.
 
 ### 5. Install two games quickly
 
@@ -46,17 +46,41 @@ If Steam's own install dialog appears, it should appear only right after you pre
 
 ### 6. Owned list with Wi-Fi off
 
-**What to do:** Turn Wi-Fi off (use the Wi-Fi control in the Quick Menu, or the network settings in Desktop Mode). Then close the launcher and open it again.
+**What to do:** Turn Wi-Fi off (use the Wi-Fi control in the Quick Menu, or the network settings in Desktop Mode). Then restart the Deck (Quick Menu, then **Restart**).
 
-**What should happen:** The launcher starts normally. The library still shows the games you own, including the not-installed ones, from the saved list. Turn Wi-Fi back on when you are done.
+**What should happen:** The Deck starts into the launcher normally. The library still shows the games you own, including the not-installed ones, from the saved list. Turn Wi-Fi back on when you are done.
 
 ### 7. Disconnect Steam
 
-**What to do:** Go to **Settings**, then **Steam library**, then select **Disconnect**.
+**What to do:** Go to **Settings**, then **Steam library**, then select **Disconnect**. The button changes to **Press again to disconnect**. Press **A** again.
 
-**What should happen:** Games you own that are **not installed** disappear from the library. Games that are **installed** stay, and they still play. You can reconnect with item 1.
+**What should happen:** Nothing happens on the first press except the button change. Moving away from the button cancels it. After the second press, games you own that are **not installed** disappear from the library. Games that are **installed** stay, and they still play. You can reconnect with item 1.
 
-### 8. Record which install path happened
+### 8. Still connected after a restart
+
+**What to do:** With Steam connected (item 1), restart the Deck. Go to **Settings**, then **Steam library**.
+
+**What should happen:** It still says **Connected**, with the time of the last sync.
+
+### 9. The owned list the next day
+
+**What to do:** Leave the Deck for a day (or longer), then open the launcher and the library.
+
+**What should happen:** The games you own are still there, including the not-installed ones. If Steam ended the web sign-in meanwhile, **Settings** says **Sign-in expired** and the library shows a **Reconnect** button. The library is never empty. Selecting **Reconnect** works like item 1.
+
+### 10. Install while another game downloads
+
+**What to do:** While a game is downloading (item 4), press **Install** on another not-installed game.
+
+**What should happen:** No Steam window pops up. The second game shows as **Up next** (queued) in the **Downloads** tab and starts when the first one finishes.
+
+### 11. Install, then play another game
+
+**What to do:** Press **Install** on a not-installed game, then right away open an installed game and press **Play**.
+
+**What should happen:** The game starts and keeps running. Steam does not close it. If Steam was restarting for the install, the start screen says **Steam is restarting…** first, then the game starts.
+
+### 12. Record which install path happened
 
 Write which install path you saw in item 4 in the blank line below. Write **silent** if no Steam window appeared, or **dialog** if Steam's install dialog appeared and went away by itself. Add any other notes.
 
@@ -77,7 +101,11 @@ Mark each item pass or fail.
 | 5 | Install two games quickly | | |
 | 6 | Owned list with Wi-Fi off | | |
 | 7 | Disconnect Steam | | |
-| 8 | Install path recorded | | |
+| 8 | Still connected after a restart | | |
+| 9 | Owned list the next day | | |
+| 10 | Install while another game downloads | | |
+| 11 | Install, then play another game | | |
+| 12 | Install path recorded | | |
 
 ## If something goes wrong
 
