@@ -22,9 +22,12 @@ fi
 dnf5 install -y gamescope kdialog xprop brightnessctl
 
 # Valve's speaker tuning for the Steam Deck (filter chains matched to the Deck's sound card).
-# Built by Bazzite; leave its COPR disabled in the shipped image.
+# Built by Bazzite; its noise-suppression dependency comes from Audinux, as in Bazzite's own
+# Deck build. Leave both COPRs disabled in the shipped image.
 dnf5 -y copr enable ublue-os/bazzite
-dnf5 install -y steamdeck-dsp
+dnf5 -y copr enable ycollet/audinux
+dnf5 install -y ladspa-noise-suppression-for-voice steamdeck-dsp
+dnf5 -y copr disable ycollet/audinux
 dnf5 -y copr disable ublue-os/bazzite
 
 # Steam is in RPM Fusion nonfree (which requires the free release too). Enable them only
