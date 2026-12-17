@@ -34,7 +34,7 @@ describe("wireServices", () => {
     expect(invoked.length).toBeGreaterThan(10);
     for (const ch of invoked) expect(m.handlers.has(ch), ch).toBe(true);
     for (const ch of Object.values(IPC)) {
-      if (ch === "input" || ch === "session") continue;
+      if (ch === "input" || ch === "session" || ch === "libraryChanged" || ch === "busy") continue; // main -> renderer events
       expect(m.handlers.has(ch), ch).toBe(true);
     }
   });
@@ -467,5 +467,96 @@ describe("wireServices: Steam library, installs and downloads", () => {
     handlers[0]("ui_down", 1);
     expect(m.sent).toContainEqual(["input", "down"]);
     w.stop();
+  });
+});
+
+describe("wireServices: main -> renderer events for the Steam library (findings 5, 6)", () => {
+  const dirs: string[] = [];
+  afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+  const tmp = (p: string) => { const d = mkdtempSync(join(tmpdir(), p)); dirs.push(d); return d; };
+  const tick = (ms = 20) => new Promise<"pending">((r) => setTimeout(() => r("pending"), ms));
+  const signInWindow = () => {
+    let finish: (v: boolean) => void = () => {};
+    const close = vi.fn(() => finish(false));
+    const open = vi.fn(async () => ({ windowId: 9, done: new Promise<boolean>((r) => { finish = r; }), close }));
+    return { open, finish: (v: boolean) => finish(v) };
+  };
+
+  it("the preload subscribes to libraryChanged and busy, each returning an unsubscribe", () => {
+    const src = readFileSync(new URL("../../src/main/preload.ts", import.meta.url), "utf8");
+    expect(IPC.libraryChanged).toBe("libraryChanged");
+    expect(IPC.busy).toBe("busy");
+    expect(src).toMatch(/onLibraryChanged: \(cb\) => \{[\s\S]*?ipcRenderer\.on\(CH\.libraryChanged[\s\S]*?removeListener\(CH\.libraryChanged/);
+    expect(src).toMatch(/onBusy: \(cb\) => \{[\s\S]*?ipcRenderer\.on\(CH\.busy[\s\S]*?removeListener\(CH\.busy/);
+  });
+
+  it("connectSteamLibrary resolves as soon as the sign-in succeeds; the owned list loads in the background and libraryChanged follows", async () => {
+    let answer: (v: unknown) => void = () => {};
+    const fetchJson = vi.fn((url: string) => url.includes("userdata")
+      ? new Promise<unknown>((r) => { answer = r; })
+      : Promise.resolve({ response: { store_items: [{ appid: 400, type: 0, name: "Portal" }] } }));
+    const w = signInWindow();
+    const m = mk({ userData: tmp("wire-ud-"), openSteamWebSignIn: w.open, steamWeb: { fetchJson, signedIn: vi.fn(async () => true), clearStorage: vi.fn(async () => {}) } });
+    wireServices(m.win, m.deps);
+    const p = m.handlers.get("connectSteamLibrary")!({});
+    await vi.waitFor(() => expect(w.open).toHaveBeenCalled());
+    await tick();
+    w.finish(true);
+    expect(await Promise.race([p, tick()])).toBe(true); // not held behind the owned-list fetch
+    expect(m.sent.filter(([c]) => c === "libraryChanged")).toEqual([]);
+    await vi.waitFor(() => expect(fetchJson).toHaveBeenCalled());
+    answer({ rgOwnedApps: [400] });
+    await vi.waitFor(() => expect(m.sent.some(([c]) => c === "libraryChanged")).toBe(true));
+    expect((await m.handlers.get("library")!({})).map((g: Game) => g.id)).toContain("steam:400");
+  });
+
+  it("a background refresh sends libraryChanged only when the owned list changed", async () => {
+    const ud = tmp("wire-ud-");
+    writeFileSync(join(ud, "steam-owned.json"), JSON.stringify({ version: 1, fetchedAt: 1, apps: [{ appId: "400", name: "Portal" }], skipped: [] }));
+    let owned = [400];
+    const fetchJson = vi.fn(async (url: string) => url.includes("userdata") ? { rgOwnedApps: owned } : { response: { store_items: [{ appid: 70, type: 0, name: "Half-Life" }] } });
+    const m = mk({ userData: ud, steamWeb: { fetchJson, signedIn: vi.fn(async () => true), clearStorage: vi.fn(async () => {}) } });
+    wireServices(m.win, m.deps);
+    await m.handlers.get("library")!({}); // starts the first refresh
+    await vi.waitFor(() => expect(fetchJson).toHaveBeenCalledTimes(1));
+    await tick();
+    expect(m.sent.filter(([c]) => c === "libraryChanged")).toEqual([]);
+    owned = [400, 70];
+    const every = vi.mocked(m.deps.setInterval!).mock.calls.find(([, ms]) => ms === 30 * 60_000)![0];
+    every();
+    await vi.waitFor(() => expect(m.sent.filter(([c]) => c === "libraryChanged")).toHaveLength(1));
+  });
+
+  it("a download that finishes sends libraryChanged, watched in the background while downloads are active", async () => {
+    const home = tmp("wire-steam-");
+    const root = join(home, ".local/share/Steam");
+    mkdirSync(join(root, "steamapps"), { recursive: true });
+    const acf = join(root, "steamapps/appmanifest_70.acf");
+    const manifest = (flags: number) => `"AppState"\n{\n"appid" "70"\n"name" "Half-Life"\n"StateFlags" "${flags}"\n"BytesDownloaded" "500"\n"BytesToDownload" "2000"\n}\n`;
+    writeFileSync(acf, manifest(1026));
+    let now = 0;
+    const m = mk({ homedir: home, exists: existsSync, statfs: async () => ({ bavail: 1, bsize: 1, blocks: 1 }), now: () => now });
+    wireServices(m.win, m.deps);
+    await m.handlers.get("downloads")!({});
+    const watch = vi.mocked(m.deps.setInterval!).mock.calls.find(([, ms]) => ms === 5000);
+    expect(watch).toBeTruthy();
+    writeFileSync(acf, manifest(4));
+    now = 10_000;
+    watch![0]();
+    await vi.waitFor(() => expect(m.sent.filter(([c]) => c === "libraryChanged")).toHaveLength(1));
+    await vi.waitFor(() => expect(m.deps.clearInterval).toHaveBeenCalled()); // nothing active: the watch stops
+  });
+
+  it("busy events tell the renderer a Steam window is opening, open, then gone", async () => {
+    const w = signInWindow();
+    const m = mk({ openSteamWebSignIn: w.open, steamWeb: { fetchJson: vi.fn(() => new Promise<unknown>(() => {})), signedIn: vi.fn(async () => true), clearStorage: vi.fn(async () => {}) } });
+    wireServices(m.win, m.deps);
+    const p = m.handlers.get("connectSteamLibrary")!({});
+    await vi.waitFor(() => expect(m.sent).toContainEqual(["busy", { flow: "webSignIn", phase: "open" }]));
+    w.finish(false);
+    await p;
+    expect(m.sent.filter(([c]) => c === "busy").map(([, b]) => b)).toEqual([
+      { flow: "webSignIn", phase: "opening" }, { flow: "webSignIn", phase: "open" }, null,
+    ]);
   });
 });

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Game, InputAction, InstallResult, ReleaseInfo, SessionState, SteamLibraryState, SteamState, SystemStatus, UpdateState } from "../shared/types";
+import type { BusyState, Game, InputAction, InstallResult, ReleaseInfo, SessionState, SteamLibraryState, SteamState, SystemStatus, UpdateState } from "../shared/types";
 import { applyAccent, loadAccent, saveAccent } from "./accent";
 import { useInput } from "./input/useInput";
 import type { Handler } from "./nav/bind";
@@ -20,6 +20,13 @@ const UPDATE_POLL_MS = 30 * 60_000;
 const keepStaged = (prev: UpdateState | null, next: UpdateState): UpdateState =>
   prev?.kind === "downloaded" && (next.kind === "error" || next.kind === "busy") ? prev : next;
 
+/** What the notice says while a Steam window is opening or framed above the launcher. */
+function busyText(b: BusyState): string {
+  if (b?.flow === "installDialog") return b.phase === "opening" ? "Opening Steam’s install window…" : "Finish in Steam’s window above.";
+  if (b?.phase === "opening") return "Opening Steam…";
+  return "Sign in to Steam in the window above.";
+}
+
 export function App() {
   const api = window.atrium;
   const [session, setSession] = useState<SessionState>({ kind: "home" });
@@ -38,6 +45,11 @@ export function App() {
   // so this launcher must not act on the same presses; read through the ref inside the input handler.
   const [connecting, setConnecting] = useState(false);
   const connectingRef = useRef(false);
+  // A Steam window the main process frames above the launcher (opening or open); input is for it, not for us.
+  const [busy, setBusy] = useState<BusyState>(null);
+  const busyRef = useRef<BusyState>(null);
+  // After the web sign-in the owned list loads in the background; libraryChanged ends this.
+  const [libLoading, setLibLoading] = useState(false);
   const updateBusyRef = useRef(false);
   // Set when the Home banner sends the user to Settings, so Settings opens on the Updates action.
   const focusUpdates = useRef(false);
@@ -115,6 +127,10 @@ export function App() {
     return off;
   }, [api, loadLibrary]);
 
+  // Background changes (owned list fetched, session expired, a download finished) re-read the library.
+  useEffect(() => api.onLibraryChanged(() => { setLibLoading(false); loadLibrary(); loadLib(); }), [api, loadLibrary, loadLib]);
+  useEffect(() => api.onBusy((b) => { busyRef.current = b; setBusy(b); }), [api]);
+
   // Over a running game the main process owns `back` (it resumes the game) unless a modal is open.
   useEffect(() => {
     if (session.kind !== "overlay") return;
@@ -136,14 +152,15 @@ export function App() {
       (e) => { done(); console.error("atrium: connectSteam failed", e); },
     );
   };
-  // The library web sign-in owns the input while it is up, like connect().
+  // The library web sign-in owns the input while it is up, like connect(). It resolves as soon as the
+  // sign-in finished; the owned list then loads in the background (a quiet line, never a block).
   const connectLibrary = () => {
     if (connectingRef.current) return;
     connectingRef.current = true;
     setConnecting(true);
     const done = () => { connectingRef.current = false; setConnecting(false); };
     api.connectSteamLibrary().then(
-      (ok) => { done(); if (ok) { loadLib(); loadLibrary(); } },
+      (ok) => { done(); if (ok) { setLibLoading(true); loadLib(); loadLibrary(); } },
       (e) => { done(); console.error("atrium: connectSteamLibrary failed", e); },
     );
   };
@@ -166,7 +183,7 @@ export function App() {
   const viewDownloads = () => switchTab("Downloads");
 
   useInput((a: InputAction) => {
-    if (connectingRef.current) return; // Steam's sign-in has the input; Guide cancels it in the main process
+    if (connectingRef.current || busyRef.current) return; // a Steam window has the input; Guide cancels it in the main process
     const kind = session.kind;
     if (kind === "inGame" || kind === "launching") return; // the game (or its start-up) has the screen
 
@@ -241,12 +258,13 @@ export function App() {
           onRestart={restartToUpdate} loadChangelog={(a, b) => api.changelog(a, b)} />
       )}
       {quick}
-      {connecting && (
+      {(busy || connecting) && (
         <div className="signin-notice" role="status">
-          <p>Sign in to Steam in the window above.</p>
+          <p>{busyText(busy)}</p>
           <p className="signin-hint">Press Home to cancel.</p>
         </div>
       )}
+      {libLoading && !busy && !connecting && <p className="app-toast" role="status">Loading your Steam games…</p>}
     </div>
   );
 }

@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, act, fireEvent, waitFor } from "@testing-library/react";
 import { App } from "../../src/renderer/App";
-import type { AtriumApi, ChangeEntry, Game, InputAction, SessionState, SteamState, SystemStatus, UpdateState, OsVersion } from "../../src/shared/types";
+import type { AtriumApi, BusyState, ChangeEntry, Game, InputAction, SessionState, SteamState, SystemStatus, UpdateState, OsVersion } from "../../src/shared/types";
 
 const game = (appId: string, title: string, lastPlayed?: number): Game => ({
   id: "steam:" + appId, store: "steam", appId, title, installed: true, sizeBytes: 12_400_000_000, lastPlayed,
@@ -15,6 +15,8 @@ const STATUS: SystemStatus = { batteryPercent: 76, charging: true, wifiConnected
 
 let inputCb: ((a: InputAction) => void) | null;
 let sessionCb: ((s: SessionState) => void) | null;
+let libraryChangedCb: (() => void) | null;
+let busyCb: ((b: BusyState) => void) | null;
 let initialSession: SessionState = { kind: "home" };
 const CUR: OsVersion = { version: "20261215.1111111", digest: "sha256:aaa", timestamp: null, revision: "1111111" };
 const NEXT: OsVersion = { version: "20261216.84e5010", digest: "sha256:bbb", timestamp: null, revision: "84e5010" };
@@ -23,7 +25,7 @@ let changes: ChangeEntry[] = [];
 let api: { [K in keyof AtriumApi]: ReturnType<typeof vi.fn> };
 
 function fake(games: Game[] = GAMES, steam: SteamState = { installed: true, signedIn: true, running: true }) {
-  inputCb = null; sessionCb = null;
+  inputCb = null; sessionCb = null; libraryChangedCb = null; busyCb = null;
   api = {
     library: vi.fn(async () => games), launch: vi.fn(async () => {}), closeGame: vi.fn(async () => {}),
     resume: vi.fn(async () => {}), steamState: vi.fn(async () => steam), connectSteam: vi.fn(async () => {}),
@@ -39,6 +41,8 @@ function fake(games: Game[] = GAMES, steam: SteamState = { installed: true, sign
     downloads: vi.fn(async () => ({ items: [], drives: [] })),
     onInput: vi.fn((cb) => { inputCb = cb; return () => { inputCb = null; }; }),
     onSession: vi.fn((cb) => { sessionCb = cb; return () => { sessionCb = null; }; }),
+    onLibraryChanged: vi.fn((cb) => { libraryChangedCb = cb; return () => { libraryChangedCb = null; }; }),
+    onBusy: vi.fn((cb) => { busyCb = cb; return () => { busyCb = null; }; }),
   };
   (window as unknown as { atrium: unknown }).atrium = api;
 }
@@ -678,5 +682,59 @@ describe("Steam library: filters, install, connect", () => {
     expect(api.disconnectSteamLibrary).toHaveBeenCalled();
     await screen.findByText("Not connected");
     expect(screen.getByText("Connect")).toBeTruthy();
+  });
+});
+
+describe("background library updates and framed Steam windows (findings 5, 6)", () => {
+  it("libraryChanged reloads the library and the Steam library state", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    expect(libraryChangedCb).toBeTruthy();
+    const libs = api.library.mock.calls.length, st = api.steamLibraryState.mock.calls.length;
+    await act(async () => { libraryChangedCb!(); });
+    await waitFor(() => expect(api.library.mock.calls.length).toBe(libs + 1));
+    expect(api.steamLibraryState.mock.calls.length).toBe(st + 1);
+  });
+
+  it("after the web sign-in input works at once and a quiet line says the games are loading until libraryChanged", async () => {
+    fake([game("400", "Portal", 1000)]);
+    api.connectSteamLibrary.mockResolvedValue(true);
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal" });
+    press("tabNext");
+    await waitFor(() => expect(api.steamLibraryState).toHaveBeenCalled());
+    press("up", "up", "right", "accept"); // See all your Steam games
+    await screen.findByText("Loading your Steam games…");
+    expect(screen.queryByText(/Sign in to Steam in the window above/)).toBeNull();
+    press("tabNext");
+    expect(screen.getByRole("tab", { name: "Downloads" }).getAttribute("aria-selected")).toBe("true");
+    await act(async () => { libraryChangedCb!(); });
+    await waitFor(() => expect(screen.queryByText("Loading your Steam games…")).toBeNull());
+  });
+
+  it("while Steam's install window opens the launcher says so, Home cancels, and input is ignored until it is gone", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    act(() => { busyCb!({ flow: "installDialog", phase: "opening" }); });
+    expect(screen.getByText("Opening Steam’s install window…")).toBeTruthy();
+    expect(screen.getByText("Press Home to cancel.")).toBeTruthy();
+    press("accept", "tabNext");
+    expect(api.launch).not.toHaveBeenCalled();
+    expect(screen.getByRole("tab", { name: "Home" }).getAttribute("aria-selected")).toBe("true");
+    act(() => { busyCb!({ flow: "installDialog", phase: "open" }); });
+    expect(screen.getByText("Finish in Steam’s window above.")).toBeTruthy();
+    act(() => { busyCb!(null); });
+    expect(screen.queryByText("Press Home to cancel.")).toBeNull();
+    press("tabNext");
+    expect(screen.getByRole("tab", { name: "Library" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("while Steam's sign-in opens the launcher says Opening Steam…", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    act(() => { busyCb!({ flow: "signIn", phase: "opening" }); });
+    expect(screen.getByText("Opening Steam…")).toBeTruthy();
+    act(() => { busyCb!({ flow: "signIn", phase: "open" }); });
+    expect(screen.getByText("Sign in to Steam in the window above.")).toBeTruthy();
   });
 });

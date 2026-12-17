@@ -120,6 +120,7 @@ export function wireServices(win: WindowLike, deps: WireDeps): Wired {
   const controller = new SessionController({
     gamescope, input, steam, windowId, now: deps.now ?? Date.now,
     emit: (s: SessionState) => win.webContents.send(IPC.session, s),
+    emitBusy: (b) => win.webContents.send(IPC.busy, b),
   });
 
   const setIv = deps.setInterval ?? ((fn, ms) => setInterval(fn, ms));
@@ -139,6 +140,7 @@ export function wireServices(win: WindowLike, deps: WireDeps): Wired {
     now: deps.now ?? Date.now,
     sleep: deps.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))),
     setInterval: setIv, clearInterval: clearIv,
+    libraryChanged: () => win.webContents.send(IPC.libraryChanged),
   });
 
   const readFile = deps.readFile ?? ((p: string) => fsp.readFile(p, "utf8"));

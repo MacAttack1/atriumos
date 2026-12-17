@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { AtriumApi, InputAction, SessionState } from "../shared/types";
+import type { AtriumApi, BusyState, InputAction, SessionState } from "../shared/types";
 
 // Sandboxed preloads cannot require local files at runtime, so the channel
 // names are inlined here. Keep in sync with IPC in src/shared/types.ts.
@@ -11,7 +11,7 @@ const CH = {
   updateStatus: "updateStatus", checkForUpdates: "checkForUpdates", downloadUpdate: "downloadUpdate", changelog: "changelog",
   restartToUpdate: "restartToUpdate", steamLibraryState: "steamLibraryState", connectSteamLibrary: "connectSteamLibrary",
   disconnectSteamLibrary: "disconnectSteamLibrary", install: "install", downloads: "downloads",
-  input: "input", session: "session",
+  input: "input", session: "session", libraryChanged: "libraryChanged", busy: "busy",
 } as const;
 
 const api: AtriumApi = {
@@ -51,6 +51,16 @@ const api: AtriumApi = {
     const h = (_e: unknown, s: SessionState) => cb(s);
     ipcRenderer.on(CH.session, h);
     return () => { ipcRenderer.removeListener(CH.session, h); };
+  },
+  onLibraryChanged: (cb) => {
+    const h = () => cb();
+    ipcRenderer.on(CH.libraryChanged, h);
+    return () => { ipcRenderer.removeListener(CH.libraryChanged, h); };
+  },
+  onBusy: (cb) => {
+    const h = (_e: unknown, b: BusyState) => cb(b);
+    ipcRenderer.on(CH.busy, h);
+    return () => { ipcRenderer.removeListener(CH.busy, h); };
   },
 };
 

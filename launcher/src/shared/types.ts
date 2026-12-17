@@ -54,6 +54,10 @@ export interface AtriumApi {
   install(gameId: string): Promise<InstallResult>;
   downloads(): Promise<DownloadsSnapshot>;
   onInput(cb: (a: InputAction) => void): () => void; onSession(cb: (s: SessionState) => void): () => void;
+  /** The library changed in the background (owned list fetched or changed, web session expired, a download finished). */
+  onLibraryChanged(cb: () => void): () => void;
+  /** A Steam window is being opened or is framed above the launcher; null once it is gone. */
+  onBusy(cb: (b: BusyState) => void): () => void;
 }
 export const IPC = { library:"library", launch:"launch", closeGame:"closeGame", steamState:"steamState",
   connectSteam:"connectSteam", system:"system", setBrightness:"setBrightness", setVolume:"setVolume",
@@ -62,7 +66,7 @@ export const IPC = { library:"library", launch:"launch", closeGame:"closeGame", 
   updateStatus:"updateStatus", checkForUpdates:"checkForUpdates", downloadUpdate:"downloadUpdate", changelog:"changelog",
   restartToUpdate:"restartToUpdate", steamLibraryState:"steamLibraryState", connectSteamLibrary:"connectSteamLibrary",
   disconnectSteamLibrary:"disconnectSteamLibrary", install:"install", downloads:"downloads",
-  input:"input", session:"session" } as const;
+  input:"input", session:"session", libraryChanged:"libraryChanged", busy:"busy" } as const;
 /**
  * connected: the Steam web session works. expired: it stopped working (or its cookie is gone) while an
  * owned list is still cached; the library keeps that list and offers Reconnect. lastSync: when the owned

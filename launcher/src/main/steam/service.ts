@@ -7,6 +7,8 @@ import { SteamWebLibrary } from "./web";
 
 /** How often the owned list is refreshed in the background, after the first library() of the session. */
 export const REFRESH_MS = 30 * 60_000;
+/** While a download is active, how often it is checked for having finished. */
+export const DOWNLOAD_WATCH_MS = 5_000;
 
 export interface SignInWindow { windowId: number; done: Promise<boolean>; close(): void }
 
@@ -41,6 +43,8 @@ export interface SteamServiceDeps {
   sleep: (ms: number) => Promise<void>;
   setInterval: (fn: () => void, ms: number) => unknown;
   clearInterval: (h: unknown) => void;
+  /** Tells the renderer the library changed in the background. */
+  libraryChanged?: () => void;
 }
 
 const isSdCard = (p: string) => p.startsWith("/run/media/");
@@ -54,6 +58,9 @@ export class SteamService {
   private lastLibrary: Game[] = [];
   private refreshing: Promise<unknown> | null = null;
   private timer: unknown = null;
+  /** Polls the downloads while one is active, so a finished one updates the library (libraryChanged). */
+  private watch: unknown = null;
+  private seenDone = new Set<string>();
 
   constructor(private readonly d: SteamServiceDeps) {
     this.downloadsReader = new SteamDownloads(d.steamRoot, d.fs, d.now);
@@ -83,6 +90,7 @@ export class SteamService {
     if (this.timer === null) {
       this.timer = this.d.setInterval(() => { void this.refresh(); }, REFRESH_MS);
       void this.refresh();
+      void this.pollItems().catch(() => {}); // a download already running at start is watched too
     }
     const root = this.d.steamRoot();
     const installed = root ? await this.d.readGames(root) : [];
@@ -95,10 +103,18 @@ export class SteamService {
     return this.lastLibrary.find((g) => g.id === gameId) ?? (await this.library()).find((g) => g.id === gameId);
   }
 
-  /** One refresh at a time; concurrent callers share it. Never rejects. */
-  refresh(): Promise<unknown> {
+  /**
+   * One refresh at a time; concurrent callers share it. Never rejects. Sends libraryChanged when the
+   * owned list or the session's expired state changed, or always when `announce` (after a sign-in).
+   */
+  refresh(announce = false): Promise<unknown> {
     if (!this.refreshing) {
-      const p: Promise<unknown> = this.web.refresh()
+      const p: Promise<unknown> = (async () => {
+        const web = this.web;
+        const before = await this.signature(web);
+        await web.refresh();
+        if (announce || (await this.signature(web)) !== before) this.changed();
+      })()
         .catch((e) => console.error("atrium: Steam owned-games refresh failed", e))
         .finally(() => { if (this.refreshing === p) this.refreshing = null; });
       this.refreshing = p;
@@ -118,10 +134,19 @@ export class SteamService {
     return { connected, expired: !connected && lastSync !== null, lastSync };
   }
 
-  /** Shows the Steam web sign-in; on success the owned list is fetched before this resolves. */
+  /**
+   * Shows the Steam web sign-in and resolves as soon as it finished: the owned list is fetched in the
+   * background (a refresh started before the sign-in is waited for first) and libraryChanged follows.
+   */
   async connect(): Promise<boolean> {
     const ok = await this.d.connectSteamLibrary(this.d.openSignIn);
-    if (ok) await this.refresh();
+    if (ok) {
+      const pending = this.refreshing;
+      void (async () => {
+        await pending;
+        await this.refresh(true);
+      })();
+    }
     return ok;
   }
 
@@ -144,22 +169,58 @@ export class SteamService {
     if (game.installed) throw new Error(`${game.id} is already installed`);
     const pending = await this.item(game.appId);
     if (pending && pending.state !== "done") return "alreadyQueued"; // its manifest may be in another folder
-    return this.installer.install(game.appId, game.title, await this.installFolder());
+    const result = await this.installer.install(game.appId, game.title, await this.installFolder());
+    void this.pollItems().catch(() => {}); // starts the download watch
+    return result;
   }
 
   async downloads(): Promise<DownloadsSnapshot> {
     const root = this.d.steamRoot();
     const folders = root ? await libraryFolders(root, this.d.fs) : [];
-    return { items: await this.downloadsReader.poll(), drives: await drives(folders, this.d.statfs) };
+    return { items: await this.pollItems(), drives: await drives(folders, this.d.statfs) };
   }
 
   stop(): void {
     if (this.timer !== null) this.d.clearInterval(this.timer);
     this.timer = null;
+    this.stopWatch();
   }
 
   private async item(appId: string): Promise<DownloadItem | undefined> {
-    return (await this.downloadsReader.poll()).find((i) => i.gameId === `steam:${appId}`);
+    return (await this.pollItems()).find((i) => i.gameId === `steam:${appId}`);
+  }
+
+  /** Every downloads read goes through here: a newly finished download announces itself, and the watch follows activity. */
+  private async pollItems(): Promise<DownloadItem[]> {
+    const items = await this.downloadsReader.poll();
+    let finished = false;
+    for (const i of items) {
+      if (i.state === "done" && !this.seenDone.has(i.gameId)) { this.seenDone.add(i.gameId); finished = true; }
+      if (i.state !== "done") this.seenDone.delete(i.gameId); // downloading again: its next finish counts
+    }
+    if (finished) this.changed();
+    const active = items.some((i) => i.state !== "done" && i.state !== "failed");
+    if (active && this.watch === null) {
+      this.watch = this.d.setInterval(() => { void this.pollItems().catch((e) => console.error("atrium: download watch failed", e)); }, DOWNLOAD_WATCH_MS);
+    } else if (!active) {
+      this.stopWatch();
+    }
+    return items;
+  }
+
+  private stopWatch(): void {
+    if (this.watch !== null) this.d.clearInterval(this.watch);
+    this.watch = null;
+  }
+
+  private changed(): void {
+    try { this.d.libraryChanged?.(); } catch (e) { console.error("atrium: libraryChanged failed", e); }
+  }
+
+  /** What the renderer shows of the owned list: its ids and whether the session expired. */
+  private async signature(web: SteamWebLibrary): Promise<string> {
+    const [owned, expired] = await Promise.all([web.owned(), web.expired()]);
+    return JSON.stringify([owned.map((a) => a.appId), expired]);
   }
 
   /**
