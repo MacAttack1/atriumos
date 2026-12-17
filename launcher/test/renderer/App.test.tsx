@@ -34,6 +34,9 @@ function fake(games: Game[] = GAMES, steam: SteamState = { installed: true, sign
     updateStatus: vi.fn(async () => updateState), checkForUpdates: vi.fn(async () => updateState),
     downloadUpdate: vi.fn(async () => updateState), changelog: vi.fn(async () => changes), restartToUpdate: vi.fn(async () => {}),
     quickMenu: vi.fn(async () => {}), session: vi.fn(async () => initialSession),
+    steamLibraryState: vi.fn(async () => ({ connected: false, lastSync: null })), connectSteamLibrary: vi.fn(async () => false),
+    disconnectSteamLibrary: vi.fn(async () => {}), install: vi.fn(async () => "queued"),
+    downloads: vi.fn(async () => ({ items: [], drives: [] })),
     onInput: vi.fn((cb) => { inputCb = cb; return () => { inputCb = null; }; }),
     onSession: vi.fn((cb) => { sessionCb = cb; return () => { sessionCb = null; }; }),
   };

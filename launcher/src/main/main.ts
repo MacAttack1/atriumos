@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { run } from "./exec";
 import { spawnDetached } from "./steam/client";
+import { openSteamWebSignIn, steamWebAccess } from "./steam/webWindow";
 import { claimSingleInstance, hardenWindow, windowOptions } from "./window";
 import { wireServices } from "./wire";
 
@@ -30,6 +31,9 @@ function createWindow(): void {
     exists: existsSync,
     spawnDetached,
     fetchJson,
+    userData: app.getPath("userData"),
+    steamWeb: steamWebAccess,
+    openSteamWebSignIn,
     createBus: async () => (await import("dbus-next")).systemBus() as never,
   });
   win.once("ready-to-show", () => { void wired.start(); });

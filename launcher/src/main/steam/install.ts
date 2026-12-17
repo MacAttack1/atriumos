@@ -1,7 +1,8 @@
 import { join } from "node:path";
+import type { InstallResult } from "../../shared/types";
 import type { SteamClient } from "./client";
 
-export type InstallResult = "queued" | "dialog" | "alreadyQueued";
+export type { InstallResult };
 
 export interface SteamInstallerDeps {
   client: SteamClient;

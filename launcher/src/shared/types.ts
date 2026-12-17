@@ -38,6 +38,15 @@ export interface AtriumApi {
   downloadUpdate(): Promise<UpdateState>; changelog(from: string, to: string): Promise<ChangeEntry[]>;
   /** Restarts the device (systemctl reboot) so a downloaded update applies. */
   restartToUpdate(): Promise<void>;
+  /** Whether the Steam web sign-in (for owned games) is active, and when the owned list was last fetched. */
+  steamLibraryState(): Promise<SteamLibraryState>;
+  /** Shows Steam's web sign-in; true once signed in (the owned list is fetched before it resolves). */
+  connectSteamLibrary(): Promise<boolean>;
+  /** Signs the Steam web session out and forgets the owned list; installed games stay. */
+  disconnectSteamLibrary(): Promise<void>;
+  /** Installs an owned Steam game through the hidden client; rejects for unknown or installed games. */
+  install(gameId: string): Promise<InstallResult>;
+  downloads(): Promise<DownloadsSnapshot>;
   onInput(cb: (a: InputAction) => void): () => void; onSession(cb: (s: SessionState) => void): () => void;
 }
 export const IPC = { library:"library", launch:"launch", closeGame:"closeGame", steamState:"steamState",
@@ -45,7 +54,11 @@ export const IPC = { library:"library", launch:"launch", closeGame:"closeGame", 
   setMuted:"setMuted", setWifi:"setWifi", setBluetooth:"setBluetooth", setPowerProfile:"setPowerProfile",
   power:"power", resume:"resume", release:"release", getSession:"getSession", quickMenu:"quickMenu",
   updateStatus:"updateStatus", checkForUpdates:"checkForUpdates", downloadUpdate:"downloadUpdate", changelog:"changelog",
-  restartToUpdate:"restartToUpdate", input:"input", session:"session" } as const;
+  restartToUpdate:"restartToUpdate", steamLibraryState:"steamLibraryState", connectSteamLibrary:"connectSteamLibrary",
+  disconnectSteamLibrary:"disconnectSteamLibrary", install:"install", downloads:"downloads",
+  input:"input", session:"session" } as const;
+export interface SteamLibraryState { connected: boolean; lastSync: number | null }
+export type InstallResult = "queued" | "dialog" | "alreadyQueued";
 
 export type DownloadState = "queued" | "downloading" | "paused" | "done" | "failed";
 export interface DownloadItem { gameId: string; store: Store; title: string; state: DownloadState;

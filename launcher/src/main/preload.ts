@@ -9,7 +9,9 @@ const CH = {
   setMuted: "setMuted", setWifi: "setWifi", setBluetooth: "setBluetooth", setPowerProfile: "setPowerProfile",
   power: "power", resume: "resume", release: "release", getSession: "getSession", quickMenu: "quickMenu",
   updateStatus: "updateStatus", checkForUpdates: "checkForUpdates", downloadUpdate: "downloadUpdate", changelog: "changelog",
-  restartToUpdate: "restartToUpdate", input: "input", session: "session",
+  restartToUpdate: "restartToUpdate", steamLibraryState: "steamLibraryState", connectSteamLibrary: "connectSteamLibrary",
+  disconnectSteamLibrary: "disconnectSteamLibrary", install: "install", downloads: "downloads",
+  input: "input", session: "session",
 } as const;
 
 const api: AtriumApi = {
@@ -35,6 +37,11 @@ const api: AtriumApi = {
   downloadUpdate: () => ipcRenderer.invoke(CH.downloadUpdate),
   changelog: (from, to) => ipcRenderer.invoke(CH.changelog, from, to),
   restartToUpdate: () => ipcRenderer.invoke(CH.restartToUpdate),
+  steamLibraryState: () => ipcRenderer.invoke(CH.steamLibraryState),
+  connectSteamLibrary: () => ipcRenderer.invoke(CH.connectSteamLibrary),
+  disconnectSteamLibrary: () => ipcRenderer.invoke(CH.disconnectSteamLibrary),
+  install: (gameId) => ipcRenderer.invoke(CH.install, gameId),
+  downloads: () => ipcRenderer.invoke(CH.downloads),
   onInput: (cb) => {
     const h = (_e: unknown, a: InputAction) => cb(a);
     ipcRenderer.on(CH.input, h);

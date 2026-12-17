@@ -45,6 +45,11 @@ export class SessionController {
     this.launchTimeoutMs = d.launchTimeoutMs ?? 90000;
   }
 
+  /** True while a Steam window is framed above the launcher (sign-in, web sign-in, install dialog). */
+  get busy(): boolean {
+    return this.connecting;
+  }
+
   /** InputPlumber connects after the window is up (wire start); until then input is null. */
   attachInput(input: InputPlumber): void {
     this.d.input = input;

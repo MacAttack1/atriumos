@@ -268,3 +268,154 @@ describe("wireServices: a hung or broken D-Bus never blocks the launcher (I5)", 
     err.mockRestore();
   });
 });
+
+describe("wireServices: Steam library, installs and downloads", () => {
+  const dirs: string[] = [];
+  afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+  const tmp = (p: string) => { const d = mkdtempSync(join(tmpdir(), p)); dirs.push(d); return d; };
+  const CACHE = JSON.stringify({ version: 1, fetchedAt: 5, apps: [{ appId: "400", name: "Portal" }, { appId: "620", name: "Portal 2" }] });
+  const web = (over: Partial<NonNullable<WireDeps["steamWeb"]>> = {}) => ({
+    fetchJson: vi.fn(() => new Promise<unknown>(() => {})), signedIn: vi.fn(async () => true), clearStorage: vi.fn(async () => {}), ...over,
+  });
+  const userDataWithCache = () => { const d = tmp("wire-ud-"); writeFileSync(join(d, "steam-owned.json"), CACHE); return d; };
+  /** A Steam root with an internal library folder and the given extra folders in libraryfolders.vdf. */
+  const steamHome = (extra: string[] = []) => {
+    const home = tmp("wire-steam-");
+    const root = join(home, ".local/share/Steam");
+    mkdirSync(join(root, "steamapps"), { recursive: true });
+    const entries = [root, ...extra].map((p, i) => `\t"${i}"\n\t{\n\t\t"path"\t\t"${p}"\n\t}\n`).join("");
+    writeFileSync(join(root, "steamapps/libraryfolders.vdf"), `"libraryfolders"\n{\n${entries}}\n`);
+    return { home, root };
+  };
+
+  it("registers the new channels", async () => {
+    const m = mk(); wireServices(m.win, m.deps);
+    const src = readFileSync(new URL("../../src/main/preload.ts", import.meta.url), "utf8");
+    for (const ch of ["steamLibraryState", "connectSteamLibrary", "disconnectSteamLibrary", "install", "downloads"]) {
+      expect((IPC as Record<string, string>)[ch], ch).toBe(ch);
+      expect(m.handlers.has(ch), ch).toBe(true);
+      expect(src, ch).toContain(`ipcRenderer.invoke(CH.${ch}`);
+    }
+  });
+
+  it("library includes cached owned games", async () => {
+    const w = web();
+    const m = mk({ userData: userDataWithCache(), steamWeb: w });
+    wireServices(m.win, m.deps);
+    // The background refresh never answers (fetchJson hangs); library still returns at once.
+    const lib: Game[] = await m.handlers.get("library")!({});
+    expect(lib.map((g) => [g.id, g.installed])).toEqual([["steam:620", true], ["steam:10", true], ["steam:400", false]]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(w.fetchJson).toHaveBeenCalledTimes(1); // first library() of the session starts one refresh
+    await m.handlers.get("library")!({});
+    expect(w.fetchJson).toHaveBeenCalledTimes(1); // coalesced, and only the first call starts one
+    expect(m.deps.setInterval).toHaveBeenCalledWith(expect.any(Function), 30 * 60_000);
+    expect(await m.handlers.get("steamLibraryState")!({})).toEqual({ connected: true, lastSync: 5 });
+  });
+
+  it("the background refresh fills the cache with mode 0600", async () => {
+    const ud = tmp("wire-ud-");
+    const fetchJson = vi.fn(async (url: string) => url.includes("userdata")
+      ? { rgOwnedApps: [400] }
+      : { response: { store_items: [{ appid: 400, type: 0, name: "Portal" }] } });
+    const m = mk({ userData: ud, steamWeb: web({ fetchJson }) });
+    wireServices(m.win, m.deps);
+    expect((await m.handlers.get("library")!({})).map((g: Game) => g.id)).toEqual(["steam:620", "steam:10"]);
+    await vi.waitFor(() => expect(existsSync(join(ud, "steam-owned.json"))).toBe(true));
+    const { statSync } = await import("node:fs");
+    expect(statSync(join(ud, "steam-owned.json")).mode & 0o777).toBe(0o600);
+    expect((await m.handlers.get("library")!({})).map((g: Game) => g.id)).toEqual(["steam:620", "steam:10", "steam:400"]);
+  });
+
+  it("install looks the game up and calls the installer", async () => {
+    const internal2 = tmp("wire-lib2-");
+    const { home, root } = steamHome([internal2, "/run/media/deck/sd"]);
+    const free: Record<string, number> = { [root]: 10, [internal2]: 20, "/run/media/deck/sd": 99 };
+    const statfs = vi.fn(async (p: string) => ({ bavail: free[p], bsize: 4096, blocks: free[p] * 10 + 1 }));
+    const m = mk({ homedir: home, exists: existsSync, userData: userDataWithCache(), steamWeb: web(), statfs, sleep: async () => {} });
+    wireServices(m.win, m.deps);
+    expect(await m.handlers.get("install")!({}, "steam:400")).toBe("queued");
+    const written = readFileSync(join(internal2, "steamapps/appmanifest_400.acf"), "utf8");
+    expect(written).toContain('"name"\t\t"Portal"');
+    expect(existsSync(join(root, "steamapps/appmanifest_400.acf"))).toBe(false);
+    await expect(m.handlers.get("install")!({}, "steam:999")).rejects.toThrow();
+    await expect(m.handlers.get("install")!({}, "epic:400")).rejects.toThrow();
+  });
+
+  it("launch ignores a game that is owned but not installed", async () => {
+    const m = mk({ userData: userDataWithCache(), steamWeb: web() });
+    wireServices(m.win, m.deps);
+    await m.handlers.get("launch")!({}, "steam:400");
+    expect(m.spawn).not.toHaveBeenCalled();
+  });
+
+  it("install uses an SD card only when there is no internal folder", async () => {
+    const { home, root } = steamHome();
+    writeFileSync(join(root, "steamapps/libraryfolders.vdf"), `"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"/run/media/deck/sd"\n\t}\n}\n`);
+    const writes: string[] = [];
+    // The card is not really there: the write records the path and stops the install.
+    const writeFile = async (p: string) => { writes.push(p); throw new Error("stop"); };
+    const m = mk({ homedir: home, exists: existsSync, userData: userDataWithCache(), steamWeb: web(),
+      statfs: async () => ({ bavail: 1, bsize: 1, blocks: 1 }), sleep: async () => {}, writeFile });
+    wireServices(m.win, m.deps);
+    await expect(m.handlers.get("install")!({}, "steam:400")).rejects.toThrow("stop");
+    expect(writes[0]).toBe("/run/media/deck/sd/steamapps/appmanifest_400.acf");
+  });
+
+  it("downloads returns Steam items and drives", async () => {
+    const { home, root } = steamHome();
+    writeFileSync(join(root, "steamapps/appmanifest_70.acf"),
+      '"AppState"\n{\n"appid" "70"\n"name" "Half-Life"\n"StateFlags" "1026"\n"BytesDownloaded" "500"\n"BytesToDownload" "2000"\n}\n');
+    const statfs = vi.fn(async () => ({ bavail: 100, bsize: 4096, blocks: 1000 }));
+    const m = mk({ homedir: home, exists: existsSync, statfs });
+    wireServices(m.win, m.deps);
+    expect(await m.handlers.get("downloads")!({})).toEqual({
+      items: [{ gameId: "steam:70", store: "steam", title: "Half-Life", state: "downloading", bytesDone: 500, bytesTotal: 2000, bytesPerSec: null }],
+      drives: [{ path: root, label: "Internal storage", freeBytes: 409600, totalBytes: 4096000 }],
+    });
+  });
+
+  it("disconnectSteamLibrary clears the session and the cache", async () => {
+    const w = web();
+    const ud = userDataWithCache();
+    const m = mk({ userData: ud, steamWeb: w });
+    wireServices(m.win, m.deps);
+    await m.handlers.get("disconnectSteamLibrary")!({});
+    expect(w.clearStorage).toHaveBeenCalled();
+    expect(JSON.parse(readFileSync(join(ud, "steam-owned.json"), "utf8")).apps).toEqual([]);
+    expect((await m.handlers.get("library")!({})).map((g: Game) => g.id)).toEqual(["steam:620", "steam:10"]);
+    vi.mocked(w.signedIn).mockResolvedValue(false);
+    expect(await m.handlers.get("steamLibraryState")!({})).toEqual({ connected: false, lastSync: null });
+  });
+
+  it("connectSteamLibrary opens the sign-in window; input is not sent to the renderer while it is open", async () => {
+    const handlers: Array<(e: string, v: number) => void> = [];
+    const iface = { on: (_s: string, cb: any) => handlers.push(cb) };
+    const props = { Get: async () => ({ value: ["/t1"] }), Set: async () => {} };
+    const bus = { getProxyObject: async (_s: string, _p: string) => ({
+      nodes: ["/org/shadowblip/InputPlumber/CompositeDevice0"],
+      getInterface: (n: string) => (n.endsWith("Properties") ? props : n.endsWith("DBusDevice") ? iface : { SetInterceptActivation: async () => {} }) }) };
+    let finish: (v: boolean) => void = () => {};
+    const close = vi.fn(() => finish(false));
+    const openSteamWebSignIn = vi.fn(async () => ({ windowId: 9, done: new Promise<boolean>((r) => { finish = r; }), close }));
+    const m = mk({ createBus: async () => bus as never, openSteamWebSignIn, steamWeb: web() });
+    const w = wireServices(m.win, m.deps);
+    await w.start();
+    const p = m.handlers.get("connectSteamLibrary")!({});
+    // The window is open once gamescope has been told to show it.
+    await vi.waitFor(() => expect(m.calls.some((c) => c.includes("GAMESCOPECTRL_BASELAYER_WINDOW") && c.includes("9"))).toBe(true));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(openSteamWebSignIn).toHaveBeenCalledTimes(1);
+    expect(w.controller.busy).toBe(true);
+    m.sent.length = 0;
+    handlers[0]("ui_down", 1);
+    handlers[0]("ui_back", 1); // Back closes the window
+    expect(await p).toBe(false);
+    expect(close).toHaveBeenCalled();
+    expect(m.sent.filter(([c]) => c === "input")).toEqual([]);
+    expect(w.controller.busy).toBe(false);
+    handlers[0]("ui_down", 1);
+    expect(m.sent).toContainEqual(["input", "down"]);
+    w.stop();
+  });
+});
