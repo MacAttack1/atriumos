@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Game, GameArt } from "../../shared/types";
 import { parseVdf, vdfGet, type VdfObject } from "./vdf";
+import type { OwnedApp } from "./web";
 
 export interface FsApi {
   readFile(path: string): Promise<string>;
@@ -110,4 +111,19 @@ export async function readInstalledGames(steamRoot: string, fsApi: FsApi = defau
     const la = a.lastPlayed ?? -1, lb = b.lastPlayed ?? -1;
     return lb - la || a.title.localeCompare(b.title);
   });
+}
+
+export function mergeOwned(installed: Game[], owned: OwnedApp[]): Game[] {
+  const seen = new Set(installed.map((g) => g.appId));
+  const extra: Game[] = [];
+  for (const { appId, name } of owned) {
+    if (seen.has(appId) || SKIP_APPIDS.has(appId) || SKIP_NAME.test(name)) continue;
+    seen.add(appId);
+    extra.push({
+      id: `steam:${appId}`, store: "steam", appId, title: name, installed: false,
+      art: { portrait: `${CDN}/${appId}/library_600x900_2x.jpg`, hero: `${CDN}/${appId}/library_hero.jpg` },
+    });
+  }
+  extra.sort((a, b) => a.title.localeCompare(b.title));
+  return [...installed, ...extra];
 }
