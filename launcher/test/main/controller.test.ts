@@ -445,6 +445,101 @@ describe("SessionController.connectSteam", () => {
   });
 });
 
+describe("SessionController.connectSteamLibrary and showSteamInstallDialog", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  function mk() {
+    const gamescope = {
+      findWindowByClass: vi.fn(async () => 99),
+      focusWindow: vi.fn(async () => {}), clearFocusWindow: vi.fn(async () => {}), focusLauncher: vi.fn(async () => {}),
+    };
+    const input = { setMode: vi.fn(async (_m: string) => {}) };
+    const steam = { openInstallDialog: vi.fn() };
+    const c = new SessionController({ gamescope: gamescope as never, input: input as never, steam: steam as never,
+      windowId: 1, now: () => Date.now(), emit: () => {} });
+    return { c, gamescope, input, steam };
+  }
+  function webWindow() {
+    let finish!: (v: boolean) => void;
+    const done = new Promise<boolean>((r) => { finish = r; });
+    const close = vi.fn(() => finish(false));
+    return { win: { windowId: 77, done, close }, finish, close };
+  }
+
+  it("connectSteamLibrary focuses the web window and restores the launcher", async () => {
+    const { c, gamescope, input } = mk();
+    const w = webWindow();
+    const p = c.connectSteamLibrary(async () => w.win);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(gamescope.focusWindow).toHaveBeenCalledWith(77);
+    expect(gamescope.clearFocusWindow).not.toHaveBeenCalled();
+    expect(input.setMode).not.toHaveBeenCalled();
+    expect(await c.connectSteamLibrary(async () => w.win)).toBe(false); // second call ignored
+    w.finish(true);
+    expect(await p).toBe(true);
+    expect(gamescope.clearFocusWindow).toHaveBeenCalled();
+    expect(gamescope.focusLauncher).toHaveBeenCalled();
+    expect(input.setMode).not.toHaveBeenCalled();
+  });
+
+  it("Guide cancels the web sign-in and closes the window; so does Back", async () => {
+    for (const a of ["home", "back"] as const) {
+      const { c, gamescope } = mk();
+      const w = webWindow();
+      const p = c.connectSteamLibrary(async () => w.win);
+      await vi.advanceTimersByTimeAsync(0);
+      await c.onInput(a);
+      expect(await p).toBe(false);
+      expect(w.close).toHaveBeenCalled();
+      expect(gamescope.focusLauncher).toHaveBeenCalled();
+    }
+  });
+
+  it("connectSteamLibrary does nothing in game", async () => {
+    const { c, gamescope } = mk();
+    c.state = { kind: "inGame", gameId: "steam:620" };
+    const open = vi.fn();
+    expect(await c.connectSteamLibrary(open as never)).toBe(false);
+    expect(open).not.toHaveBeenCalled();
+    expect(gamescope.focusLauncher).not.toHaveBeenCalled();
+  });
+
+  it("showSteamInstallDialog frames Steam's dialog and returns by itself when the download started", async () => {
+    const { c, gamescope, input, steam } = mk();
+    let started = false;
+    let done = false;
+    const p = c.showSteamInstallDialog("620", async () => started).then(() => { done = true; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(steam.openInstallDialog).toHaveBeenCalledWith("620");
+    expect(gamescope.focusWindow).toHaveBeenCalledWith(99);
+    expect(input.setMode).toHaveBeenLastCalledWith("pass");
+    await vi.advanceTimersByTimeAsync(7000);
+    expect(done).toBe(false);
+    started = true;
+    await vi.advanceTimersByTimeAsync(2000);
+    await p;
+    expect(gamescope.clearFocusWindow).toHaveBeenCalled();
+    expect(gamescope.focusLauncher).toHaveBeenCalled();
+    expect(input.setMode).toHaveBeenLastCalledWith("all");
+  });
+
+  it("showSteamInstallDialog gives up after 3 minutes and Guide cancels it", async () => {
+    const a = mk();
+    const p = a.c.showSteamInstallDialog("620", async () => false);
+    await vi.advanceTimersByTimeAsync(181_000);
+    await p;
+    expect(a.gamescope.focusLauncher).toHaveBeenCalled();
+    const b = mk();
+    const q = b.c.showSteamInstallDialog("620", async () => false);
+    await vi.advanceTimersByTimeAsync(3000);
+    await b.c.onInput("home");
+    await vi.advanceTimersByTimeAsync(0);
+    await q;
+    expect(b.input.setMode).toHaveBeenLastCalledWith("all");
+  });
+});
+
 describe("SessionController: InputPlumber mode follows the session (I2)", () => {
   const deferred = () => { let res!: () => void; const p = new Promise<void>((r) => { res = r; }); return { p, res }; };
 

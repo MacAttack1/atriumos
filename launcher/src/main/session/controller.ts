@@ -33,6 +33,7 @@ export class SessionController {
   private late: { appId: string; gameId: string; until: number } | null = null;
   private absentPolls = 0;
   /** Set while Steam's sign-in window is up: cancels it. */
+  private cancelOnBack = false;
   private cancelSignIn: (() => void) | null = null; // successful polls in a row where the running game's window was missing
   private modal = false; // a renderer modal (Quick Menu) is open over the overlay panel
   private token = 0; // bumped on every launch/reset; stale async steps bail out
@@ -94,7 +95,7 @@ export class SessionController {
   async onInput(a: InputAction): Promise<void> {
     const s = this.state;
     const guide = a === "home" || a === "quick";
-    if (this.cancelSignIn && guide) {
+    if (this.cancelSignIn && (guide || (a === "back" && this.cancelOnBack))) {
       this.cancelSignIn();
       return;
     }
@@ -211,15 +212,22 @@ export class SessionController {
   }
 
   /**
-   * Shows Steam's sign-in above the launcher, then always restores the launcher. Home only.
-   * While Steam's window is up the controller drives it (pass mode, Guide as the activation);
-   * Guide cancels the sign-in, as does the 10 minute limit.
+   * Shared framing for every Steam window shown above the launcher, home only: finds the window,
+   * focuses it, optionally hands the controller to it (pass mode, Guide as the activation), runs
+   * `run` until it finishes or the user cancels (Guide, and Back when `cancelOnBack`), then always
+   * clears the focus, returns to the launcher (unless a game started meanwhile) and restores mode "all".
+   * Returns false without doing anything when another window is already up or the session is not home.
    */
-  async connectSteam(): Promise<void> {
-    if (this.connecting || this.state.kind !== "home") return;
+  private async frame(o: {
+    find: () => Promise<number | null>;
+    pass: boolean;
+    cancelOnBack?: boolean;
+    onCancel?: () => void;
+    run: (c: { cancelled: () => boolean; wait: (ms: number) => Promise<void> }) => Promise<void>;
+  }): Promise<boolean> {
+    if (this.connecting || this.state.kind !== "home") return false;
     this.connecting = true;
-    const { gamescope, steam } = this.d;
-    let signedIn = false;
+    const { gamescope } = this.d;
     let cancelled = false;
     let wake: (() => void) | null = null;
     const wait = (ms: number) => new Promise<void>((r) => {
@@ -228,36 +236,95 @@ export class SessionController {
     });
     let shown = false;
     try {
-      steam.connect();
-      let found = false;
-      for (let t = 0; t < 30_000 && !found; t += 1000) {
-        const id = await gamescope.findWindowByClass("steam");
-        if (id !== null) {
-          await gamescope.focusWindow(id);
-          found = true;
-        } else await sleep(1000);
-      }
-      if (found) {
+      const id = await o.find();
+      if (id !== null) {
+        await gamescope.focusWindow(id);
         shown = true;
-        this.cancelSignIn = () => { cancelled = true; wake?.(); };
-        await this.effects(this.token, [() => this.d.input?.setMode("pass")]);
-        for (let t = 0; t < 600_000 && !signedIn && !cancelled; t += 2000) {
-          signedIn = (await steam.state()).signedIn;
-          if (!signedIn && !cancelled) await wait(2000);
-        }
+        this.cancelOnBack = o.cancelOnBack === true;
+        this.cancelSignIn = () => { cancelled = true; o.onCancel?.(); wake?.(); };
+        if (o.pass) await this.effects(this.token, [() => this.d.input?.setMode("pass")]);
+        await o.run({ cancelled: () => cancelled, wait });
       }
     } finally {
       this.cancelSignIn = null;
+      this.cancelOnBack = false;
       this.connecting = false;
       try { await gamescope.clearFocusWindow(); } catch (e) { console.error("clearFocusWindow failed", e); }
-      // Do not steal focus from a game started while sign-in was open.
+      // Do not steal focus from a game started while the window was open.
       if (this.state.kind === "home") {
         try { await gamescope.focusLauncher(); } catch (e) { console.error("focusLauncher failed", e); }
-        if (shown) {
+        if (shown && o.pass) {
           try { await this.effects(this.token, [() => this.d.input?.setMode("all")]); } catch (e) { console.error("setMode failed", e); }
         }
       }
     }
+    return true;
+  }
+
+  private async findSteamWindow(timeoutMs: number): Promise<number | null> {
+    for (let t = 0; t < timeoutMs; t += 1000) {
+      const id = await this.d.gamescope.findWindowByClass("steam");
+      if (id !== null) return id;
+      await sleep(1000);
+    }
+    return null;
+  }
+
+  /**
+   * Shows Steam's sign-in above the launcher, then always restores the launcher. Home only.
+   * While Steam's window is up the controller drives it (pass mode, Guide as the activation);
+   * Guide cancels the sign-in, as does the 10 minute limit.
+   */
+  async connectSteam(): Promise<void> {
+    const { steam } = this.d;
+    let signedIn = false;
+    await this.frame({
+      pass: true,
+      find: () => { steam.connect(); return this.findSteamWindow(30_000); },
+      run: async (c) => {
+        for (let t = 0; t < 600_000 && !signedIn && !c.cancelled(); t += 2000) {
+          signedIn = (await steam.state()).signedIn;
+          if (!signedIn && !c.cancelled()) await c.wait(2000);
+        }
+      },
+    });
     if (signedIn) await steam.startHidden();
+  }
+
+  /**
+   * Shows the Steam web sign-in window (opened by `openWindow`) above the launcher. Home only; a
+   * second call while one is open returns false. The page needs no controller input (the QR code is
+   * scanned with a phone), so InputPlumber stays in mode "all" and Guide or Back closes the window.
+   * Resolves true when the window reports a finished sign-in.
+   */
+  async connectSteamLibrary(openWindow: () => Promise<{ windowId: number; done: Promise<boolean>; close(): void }>): Promise<boolean> {
+    let win: { windowId: number; done: Promise<boolean>; close(): void } | null = null;
+    let ok = false;
+    await this.frame({
+      pass: false,
+      cancelOnBack: true,
+      find: async () => { win = await openWindow(); return win.windowId; },
+      onCancel: () => win?.close(),
+      run: async () => { ok = (await win!.done) === true; },
+    });
+    return ok;
+  }
+
+  /**
+   * Opens Steam's own install dialog for `appId` (fallback after Install did not start a download),
+   * framed like the Steam sign-in: pass mode, Guide cancels. Returns to the launcher when `started()`
+   * reports the download began (polled every 2 s), after 3 minutes, or on Guide.
+   */
+  async showSteamInstallDialog(appId: string, started: () => Promise<boolean>): Promise<void> {
+    await this.frame({
+      pass: true,
+      find: () => { this.d.steam.openInstallDialog(appId); return this.findSteamWindow(15_000); },
+      run: async (c) => {
+        for (let t = 0; t < 180_000 && !c.cancelled(); t += 2000) {
+          if (await started()) return;
+          if (!c.cancelled()) await c.wait(2000);
+        }
+      },
+    });
   }
 }
