@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # session-select-root MODE USER
-# Sets which session SDDM autologins into next (gaming | desktop) and restarts
+# Sets which session the login manager autologins into next (gaming | desktop) and restarts
 # the display manager. Runs as root via pkexec (see org.atriumos.session-select).
 # Exit codes: 0 ok, 2 bad arguments (config untouched).
 set -euo pipefail
@@ -32,16 +32,19 @@ if ! flock -n 9; then
   exit 0
 fi
 
-conf_dir="${ATRIUM_SDDM_CONF_DIR:-/etc/sddm.conf.d}"
-conf="$conf_dir/zz-atrium-autologin.conf"
-mkdir -p "$conf_dir"
-
-tmp="$(mktemp "$conf_dir/.zz-atrium-autologin.XXXXXX")"
-trap 'rm -f "$tmp"' EXIT
-printf '[Autologin]\nUser=%s\nSession=%s\nRelogin=true\n' "$user" "$session" > "$tmp"
-chmod 0644 "$tmp"
-mv -f "$tmp" "$conf"
-trap - EXIT
+# Fedora 44+ uses Plasma Login Manager; older bases and SDDM fallbacks read
+# sddm.conf.d. Both take the same [Autologin] keys, so write both.
+write_autologin() {
+  local conf_dir="$1" conf tmp
+  conf="$conf_dir/zz-atrium-autologin.conf"
+  mkdir -p "$conf_dir"
+  tmp="$(mktemp "$conf_dir/.zz-atrium-autologin.XXXXXX")"
+  printf '[Autologin]\nUser=%s\nSession=%s\nRelogin=true\n' "$user" "$session" > "$tmp"
+  chmod 0644 "$tmp"
+  mv -f "$tmp" "$conf"
+}
+write_autologin "${ATRIUM_PLM_CONF_DIR:-/etc/plasmalogin.conf.d}"
+write_autologin "${ATRIUM_SDDM_CONF_DIR:-/etc/sddm.conf.d}"
 
 if [[ "${ATRIUM_NO_RESTART:-0}" != 1 ]]; then
   systemctl --no-block restart display-manager.service

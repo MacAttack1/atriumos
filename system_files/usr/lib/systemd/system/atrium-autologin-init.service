@@ -1,6 +1,6 @@
 [Unit]
 Description=AtriumOS: always boot into Gaming Mode
-Before=display-manager.service
+Before=display-manager.service plasmalogin.service sddm.service
 
 [Service]
 Type=oneshot

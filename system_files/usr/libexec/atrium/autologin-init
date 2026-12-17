@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
-# Runs on every boot, before SDDM: autologin always starts in Gaming Mode.
+# Runs on every boot, before the login manager: autologin always starts in Gaming Mode.
 # Keeps the user already configured; otherwise picks the first human user.
 # Does nothing if no human user exists yet.
 set -euo pipefail
 
-conf="${ATRIUM_SDDM_CONF_DIR:-/etc/sddm.conf.d}/zz-atrium-autologin.conf"
 valid='^[a-z_][a-z0-9_.-]*\$?$'
 
 user=""
-if [[ -f "$conf" ]]; then
+for conf in "${ATRIUM_PLM_CONF_DIR:-/etc/plasmalogin.conf.d}/zz-atrium-autologin.conf" \
+            "${ATRIUM_SDDM_CONF_DIR:-/etc/sddm.conf.d}/zz-atrium-autologin.conf"; do
+  [[ -f "$conf" ]] || continue
   user=$(sed -n 's/^User=//p' "$conf" | head -n 1)
-  [[ "$user" =~ $valid ]] || user=""
-fi
+  [[ "$user" =~ $valid ]] && break
+  user=""
+done
 
 if [[ -z "$user" ]]; then
   user=$(awk -F: '
