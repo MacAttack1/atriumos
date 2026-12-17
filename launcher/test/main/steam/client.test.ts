@@ -161,3 +161,46 @@ describe("SteamClient", () => {
     expect(sleeps).toEqual([]);
   });
 });
+
+describe("SteamClient restart and install dialog", () => {
+  it("restartHidden shuts Steam down, waits, and starts it hidden", async () => {
+    signIn();
+    addProc(1, "steam");
+    const spawned: { cmd: string; args: string[] }[] = [];
+    const sleeps: number[] = [];
+    const client = new SteamClient({
+      steamRoot: root,
+      run: runOk,
+      spawnDetached: (cmd, args) => {
+        spawned.push({ cmd, args });
+        // Steam exits two polls after the shutdown request
+      },
+      procRoot: proc,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        if (sleeps.length === 2) rmSync(join(proc, "1"), { recursive: true });
+      },
+    });
+    await client.restartHidden();
+    expect(spawned).toEqual([
+      { cmd: "steam", args: ["-shutdown"] },
+      { cmd: "steam", args: ["-silent"] },
+    ]);
+    expect(sleeps).toEqual([1000, 1000]);
+  });
+
+  it("restartHidden gives up waiting after 30 s", async () => {
+    signIn();
+    addProc(1, "steam");
+    const { client, spawned, sleeps } = make();
+    await client.restartHidden();
+    expect(sleeps.length).toBe(30);
+    expect(spawned).toEqual([{ cmd: "steam", args: ["-shutdown"] }]);
+  });
+
+  it("openInstallDialog opens steam://install/<id>", () => {
+    const { client, spawned } = make();
+    client.openInstallDialog("620");
+    expect(spawned).toEqual([{ cmd: "steam", args: ["steam://install/620"] }]);
+  });
+});

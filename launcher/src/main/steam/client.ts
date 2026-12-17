@@ -64,6 +64,20 @@ export class SteamClient {
     this.opts.spawnDetached("steam", ["-silent"]);
   }
 
+  /** Quits Steam, waits up to 30 s for it to exit, then starts it hidden again. */
+  async restartHidden(): Promise<void> {
+    this.opts.spawnDetached("steam", ["-shutdown"]);
+    for (let waited = 0; waited < 30000 && (await this.isRunning()); waited += 1000) {
+      await this.sleep(1000);
+    }
+    await this.startHidden();
+  }
+
+  /** Brings forward Steam's own install dialog (fallback only, right after the user pressed Install). */
+  openInstallDialog(appId: string): void {
+    this.opts.spawnDetached("steam", ["steam://install/" + appId]);
+  }
+
   /** Shows Steam's UI for the one-time sign-in the user starts. */
   connect(): void {
     this.opts.spawnDetached("steam", []);
