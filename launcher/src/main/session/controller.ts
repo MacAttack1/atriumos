@@ -42,6 +42,8 @@ export class SessionController {
   private cancelSignIn: (() => void) | null = null;
   /** A Steam restart in progress; a launch waits for it. */
   private restarting: Promise<void> | null = null;
+  /** A restart waiting for the right moment; later requests share it. */
+  private waitingRestart: { done: Promise<void>; waiting: boolean } | null = null;
   private modal = false; // a renderer modal (Quick Menu) is open over the overlay panel
   private token = 0; // bumped on every launch/reset; stale async steps bail out
   /** Every transition's side effects (InputPlumber mode, gamescope properties) run one transition at a time. */
@@ -187,22 +189,36 @@ export class SessionController {
 
   /**
    * Restarts Steam hidden (so it reads new app manifests), but only at home with no Steam window
-   * framed: a restart would close a running game or the window. Until then it polls every pollMs.
-   * Restarts never overlap; a launch meanwhile waits for the restart to finish.
+   * framed and no timed-out launch still being watched for its window (a slow first Proton start):
+   * a restart would close a running or starting game, or the window. Until then it polls every
+   * pollMs (the late watch bounds the wait to 10 minutes). Callers that arrive while a restart waits
+   * share it; restarts never overlap; a launch meanwhile waits for the restart to finish.
    */
-  async restartSteam(): Promise<void> {
-    for (;;) {
-      if (this.restarting) { await this.restarting.catch(() => {}); continue; }
-      if (this.state.kind === "home" && !this.connecting) break;
-      await sleep(this.pollMs);
-    }
-    const p = this.d.steam.restartHidden();
-    this.restarting = p;
-    try {
-      await p;
-    } finally {
-      if (this.restarting === p) this.restarting = null;
-    }
+  restartSteam(): Promise<void> {
+    if (this.waitingRestart) return this.waitingRestart.done;
+    const entry: { done: Promise<void>; waiting: boolean } = { done: Promise.resolve(), waiting: true };
+    entry.done = (async () => {
+      await Promise.resolve(); // `entry` is registered before the first check
+
+      for (;;) {
+        if (this.restarting) { await this.restarting.catch(() => {}); continue; }
+        const lateWatched = this.late !== null && this.d.now() <= this.late.until;
+        if (this.state.kind === "home" && !this.connecting && !lateWatched) break;
+        await sleep(this.pollMs);
+      }
+      // From here a new request needs its own restart (its manifest may be written after this one starts).
+      entry.waiting = false;
+      if (this.waitingRestart === entry) this.waitingRestart = null;
+      const r = this.d.steam.restartHidden();
+      this.restarting = r;
+      try {
+        await r;
+      } finally {
+        if (this.restarting === r) this.restarting = null;
+      }
+    })();
+    if (entry.waiting) this.waitingRestart = entry;
+    return entry.done;
   }
 
   /** At home: adopts the window of a launch that timed out, if it appears within the watch. */

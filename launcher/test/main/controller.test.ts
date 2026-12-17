@@ -646,6 +646,54 @@ describe("SessionController: Steam restarts never hit a running game (finding 4)
     expect(s.steam.restartHidden).toHaveBeenCalledTimes(1);
   });
 
+  it("a launch that timed out but is still watched for its window holds the restart until the watch ends or the game ends", async () => {
+    // (a) the watch expires: the restart runs after 10 minutes
+    const a = mk();
+    await a.c.launch(game);
+    await vi.advanceTimersByTimeAsync(90_000);
+    await a.c.tick();
+    expect(a.c.state).toEqual({ kind: "home" });
+    const pa = a.c.restartSteam();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(a.steam.restartHidden).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5 * 60_000 + 2000);
+    await pa;
+    expect(a.steam.restartHidden).toHaveBeenCalledTimes(1);
+
+    // (b) the slow game's window appears: it is adopted, and the restart waits until it is closed
+    const b = mk();
+    await b.c.launch(game);
+    await vi.advanceTimersByTimeAsync(90_000);
+    await b.c.tick();
+    const pb = b.c.restartSteam();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(b.steam.restartHidden).not.toHaveBeenCalled();
+    b.setApps([620]);
+    await b.c.tick();
+    expect(b.c.state).toEqual({ kind: "inGame", gameId: "steam:620" });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(b.steam.restartHidden).not.toHaveBeenCalled();
+    await b.c.closeGame();
+    await vi.advanceTimersByTimeAsync(1000);
+    await pb;
+    expect(b.steam.restartHidden).toHaveBeenCalledTimes(1);
+  });
+
+  it("restart requests made during a game share one restart when home", async () => {
+    const s = mk();
+    s.setApps([620]);
+    await s.c.launch(game);
+    await s.c.tick();
+    const p1 = s.c.restartSteam();
+    await vi.advanceTimersByTimeAsync(2000);
+    const p2 = s.c.restartSteam();
+    await vi.advanceTimersByTimeAsync(2000);
+    await s.c.closeGame();
+    await vi.advanceTimersByTimeAsync(5000);
+    await Promise.all([p1, p2]);
+    expect(s.steam.restartHidden).toHaveBeenCalledTimes(1);
+  });
+
   it("a launch during a restart waits for Steam to come back, showing that Steam is restarting", async () => {
     const s = mk();
     const slow = deferred();
