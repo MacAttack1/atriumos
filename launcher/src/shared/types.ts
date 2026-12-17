@@ -46,3 +46,9 @@ export const IPC = { library:"library", launch:"launch", closeGame:"closeGame", 
   power:"power", resume:"resume", release:"release", getSession:"getSession", quickMenu:"quickMenu",
   updateStatus:"updateStatus", checkForUpdates:"checkForUpdates", downloadUpdate:"downloadUpdate", changelog:"changelog",
   restartToUpdate:"restartToUpdate", input:"input", session:"session" } as const;
+
+export type DownloadState = "queued" | "downloading" | "paused" | "done" | "failed";
+export interface DownloadItem { gameId: string; store: Store; title: string; state: DownloadState;
+  bytesDone: number; bytesTotal: number | null; bytesPerSec: number | null }
+export interface Drive { path: string; label: string; freeBytes: number; totalBytes: number }
+export interface DownloadsSnapshot { items: DownloadItem[]; drives: Drive[] }

@@ -17,8 +17,8 @@ export const defaultFs: FsApi = {
   exists: (p) => fsp.access(p).then(() => true, () => false),
 };
 
-const SKIP_APPIDS = new Set(["228980", "1070560", "1391110", "1628350", "1493710", "2180100", "2805730", "3658110"]);
-const SKIP_NAME = /^(Proton|Steam Linux Runtime|Steamworks Common)/;
+export const SKIP_APPIDS = new Set(["228980", "1070560", "1391110", "1628350", "1493710", "2180100", "2805730", "3658110"]);
+export const SKIP_NAME = /^(Proton|Steam Linux Runtime|Steamworks Common)/;
 const CDN = "https://cdn.cloudflare.steamstatic.com/steam/apps";
 
 export function findSteamRoot(home: string, exists: (p: string) => boolean): string | null {
@@ -30,7 +30,7 @@ export function findSteamRoot(home: string, exists: (p: string) => boolean): str
   return candidates.find((p) => exists(p)) ?? null;
 }
 
-async function libraryFolders(root: string, fs: FsApi): Promise<string[]> {
+export async function libraryFolders(root: string, fs: FsApi): Promise<string[]> {
   const fallback = [root];
   try {
     const vdf = parseVdf(await fs.readFile(join(root, "steamapps/libraryfolders.vdf")));
