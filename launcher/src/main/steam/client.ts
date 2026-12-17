@@ -66,7 +66,8 @@ export class SteamClient {
 
   /** Quits Steam, waits up to 30 s for it to exit, then starts it hidden again. */
   async restartHidden(): Promise<void> {
-    this.opts.spawnDetached("steam", ["-shutdown"]);
+    // Never send -shutdown to a Steam that is not running: it would bootstrap a client that may show UI.
+    if (await this.isRunning()) this.opts.spawnDetached("steam", ["-shutdown"]);
     for (let waited = 0; waited < 30000 && (await this.isRunning()); waited += 1000) {
       await this.sleep(1000);
     }

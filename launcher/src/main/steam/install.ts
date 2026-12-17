@@ -17,8 +17,9 @@ const POLL_MS = 2000;
 const POLL_LIMIT_MS = 120000;
 
 export function manifestText(appId: string, name: string): string {
-  const safeName = name.replace(/["\\]/g, "");
-  const installdir = name.replace(/[^A-Za-z0-9 _.-]/g, "").trim() || `app${appId}`;
+  const safeName = name.replace(/["\\/\x00-\x1f]/g, "");
+  const cleaned = name.replace(/[^A-Za-z0-9 _.-]/g, "").trim();
+  const installdir = /[A-Za-z0-9]/.test(cleaned) ? cleaned : `app${appId}`;
   const row = (k: string, v: string) => `\t"${k}"\t\t"${v}"`;
   return [
     '"AppState"',
@@ -46,6 +47,7 @@ export class SteamInstaller {
   constructor(private readonly d: SteamInstallerDeps) {}
 
   async install(appId: string, name: string, libraryDir: string): Promise<InstallResult> {
+    if (!/^\d+$/.test(appId)) throw new Error(`invalid Steam app id: ${JSON.stringify(appId)}`);
     const path = join(libraryDir, "steamapps", `appmanifest_${appId}.acf`);
     const key = `${libraryDir}\0${appId}`;
     if (this.inFlight.has(key)) return "alreadyQueued";
@@ -70,8 +72,13 @@ export class SteamInstaller {
   private restartOnce(): Promise<void> {
     if (!this.batch) {
       this.batch = (async () => {
-        await this.d.sleep(BATCH_MS);
-        this.batch = null;
+        try {
+          await this.d.sleep(BATCH_MS);
+        } catch (e) {
+          this.batch = null; // a failed wait must not poison later installs
+          throw e;
+        }
+        this.batch = null; // later installs start their own batch
         await this.d.client.restartHidden();
       })();
     }

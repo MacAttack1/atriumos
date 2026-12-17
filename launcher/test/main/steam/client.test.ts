@@ -203,4 +203,12 @@ describe("SteamClient restart and install dialog", () => {
     client.openInstallDialog("620");
     expect(spawned).toEqual([{ cmd: "steam", args: ["steam://install/620"] }]);
   });
+
+  it("restartHidden does not send -shutdown when Steam is not running", async () => {
+    signIn();
+    const { client, spawned, sleeps } = make();
+    await client.restartHidden();
+    expect(spawned).toEqual([{ cmd: "steam", args: ["-silent"] }]);
+    expect(sleeps).toEqual([]);
+  });
 });

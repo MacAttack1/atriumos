@@ -33,13 +33,20 @@ describe("manifestText", () => {
     expect(manifestText("7", '  / ')).toContain('"installdir"\t\t"app7"');
   });
 
+  it("strips control characters and slashes from the name, and needs a letter or digit for installdir", () => {
+    expect(manifestText("5", "A\nB/C\u0001")).toContain('"name"\t\t"ABC"');
+    expect(manifestText("5", "..")).toContain('"installdir"\t\t"app5"');
+    expect(manifestText("5", ". -_")).toContain('"installdir"\t\t"app5"');
+  });
+
   it("never lets quotes or backslashes into the name field", () => {
     const t = manifestText("5", 'A"B\\C');
     expect(t).toContain('"name"\t\t"ABC"');
   });
 });
 
-function setup(opts: { startedAfter?: number; existing?: string[] } = {}) {
+function setup(opts: { startedAfter?: number; existing?: string[]; failSleepOnce?: boolean } = {}) {
+  let failSleep = opts.failSleepOnce ?? false;
   const files = new Map<string, { text: string; mode: number }>();
   for (const f of opts.existing ?? []) files.set(f, { text: "", mode: 0o644 });
   const events: string[] = [];
@@ -56,7 +63,10 @@ function setup(opts: { startedAfter?: number; existing?: string[] } = {}) {
       polls++;
       return { started: opts.startedAfter !== undefined && polls > opts.startedAfter };
     },
-    sleep: async (ms) => { sleeps.push(ms); },
+    sleep: async (ms) => {
+      if (failSleep) { failSleep = false; throw new Error("sleep failed"); }
+      sleeps.push(ms);
+    },
     showDialog: async (id) => { events.push("dialog " + id); },
   });
   return { installer, files, events, sleeps, polls: () => polls };
@@ -121,5 +131,19 @@ describe("SteamInstaller", () => {
     const s = setup({ startedAfter: 3 });
     expect(await s.installer.install("620", "Portal 2", LIB)).toBe("queued");
     expect(s.polls()).toBe(4);
+  });
+
+  it("rejects app ids that are not all digits", async () => {
+    const s = setup({ startedAfter: 0 });
+    for (const bad of ["1/../x", '1"', "", "12a", "-1"]) {
+      await expect(s.installer.install(bad, "X", LIB)).rejects.toThrow();
+    }
+    expect(s.events).toEqual([]);
+  });
+
+  it("recovers when the restart batch fails", async () => {
+    const s = setup({ startedAfter: 0, failSleepOnce: true });
+    await expect(s.installer.install("1", "A", LIB)).rejects.toThrow("sleep failed");
+    expect(await s.installer.install("2", "B", LIB)).toBe("queued");
   });
 });
