@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { APP_NAME, type SystemStatus } from "../../shared/types";
 import { BoltIcon, WifiIcon } from "../components/icons";
 
-export const TABS = ["Home", "Library", "Settings"] as const;
+export const TABS = ["Home", "Library", "Downloads", "Settings"] as const;
 export type Tab = (typeof TABS)[number];
 
 const CLOCK_MS = 30_000;

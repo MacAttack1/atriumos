@@ -445,6 +445,110 @@ describe("SessionController.connectSteam", () => {
   });
 });
 
+describe("SessionController.connectSteamLibrary and showSteamInstallDialog", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  function mk() {
+    const gamescope = {
+      findWindowByClass: vi.fn(async () => 99),
+      focusWindow: vi.fn(async () => {}), clearFocusWindow: vi.fn(async () => {}), focusLauncher: vi.fn(async () => {}),
+    };
+    const input = { setMode: vi.fn(async (_m: string) => {}) };
+    const steam = { openInstallDialog: vi.fn() };
+    const c = new SessionController({ gamescope: gamescope as never, input: input as never, steam: steam as never,
+      windowId: 1, now: () => Date.now(), emit: () => {} });
+    return { c, gamescope, input, steam };
+  }
+  function webWindow() {
+    let finish!: (v: boolean) => void;
+    const done = new Promise<boolean>((r) => { finish = r; });
+    const close = vi.fn(() => finish(false));
+    return { win: { windowId: 77, done, close }, finish, close };
+  }
+
+  it("connectSteamLibrary focuses the web window and restores the launcher", async () => {
+    const { c, gamescope, input } = mk();
+    const w = webWindow();
+    const p = c.connectSteamLibrary(async () => w.win);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(gamescope.focusWindow).toHaveBeenCalledWith(77);
+    expect(gamescope.clearFocusWindow).not.toHaveBeenCalled();
+    expect(input.setMode).not.toHaveBeenCalled();
+    expect(await c.connectSteamLibrary(async () => w.win)).toBe(false); // second call ignored
+    w.finish(true);
+    expect(await p).toBe(true);
+    expect(gamescope.clearFocusWindow).toHaveBeenCalled();
+    expect(gamescope.focusLauncher).toHaveBeenCalled();
+    expect(input.setMode).not.toHaveBeenCalled();
+  });
+
+  it("Guide cancels the web sign-in and closes the window; so does Back", async () => {
+    for (const a of ["home", "back"] as const) {
+      const { c, gamescope } = mk();
+      const w = webWindow();
+      const p = c.connectSteamLibrary(async () => w.win);
+      await vi.advanceTimersByTimeAsync(0);
+      await c.onInput(a);
+      expect(await p).toBe(false);
+      expect(w.close).toHaveBeenCalled();
+      expect(gamescope.focusLauncher).toHaveBeenCalled();
+    }
+  });
+
+  it("connectSteamLibrary closes the web window when focusing it fails", async () => {
+    const { c, gamescope } = mk();
+    gamescope.focusWindow.mockRejectedValueOnce(new Error("xprop gone"));
+    const w = webWindow();
+    await expect(c.connectSteamLibrary(async () => w.win)).rejects.toThrow("xprop gone");
+    expect(w.close).toHaveBeenCalled();
+    expect(c.busy).toBe(false);
+  });
+
+  it("connectSteamLibrary does nothing in game", async () => {
+    const { c, gamescope } = mk();
+    c.state = { kind: "inGame", gameId: "steam:620" };
+    const open = vi.fn();
+    expect(await c.connectSteamLibrary(open as never)).toBe(false);
+    expect(open).not.toHaveBeenCalled();
+    expect(gamescope.focusLauncher).not.toHaveBeenCalled();
+  });
+
+  it("showSteamInstallDialog frames Steam's dialog and returns by itself when the download started", async () => {
+    const { c, gamescope, input, steam } = mk();
+    let started = false;
+    let done = false;
+    const p = c.showSteamInstallDialog("620", async () => started).then(() => { done = true; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(steam.openInstallDialog).toHaveBeenCalledWith("620");
+    expect(gamescope.focusWindow).toHaveBeenCalledWith(99);
+    expect(input.setMode).toHaveBeenLastCalledWith("pass");
+    await vi.advanceTimersByTimeAsync(7000);
+    expect(done).toBe(false);
+    started = true;
+    await vi.advanceTimersByTimeAsync(2000);
+    await p;
+    expect(gamescope.clearFocusWindow).toHaveBeenCalled();
+    expect(gamescope.focusLauncher).toHaveBeenCalled();
+    expect(input.setMode).toHaveBeenLastCalledWith("all");
+  });
+
+  it("showSteamInstallDialog gives up after 3 minutes and Guide cancels it", async () => {
+    const a = mk();
+    const p = a.c.showSteamInstallDialog("620", async () => false);
+    await vi.advanceTimersByTimeAsync(181_000);
+    await p;
+    expect(a.gamescope.focusLauncher).toHaveBeenCalled();
+    const b = mk();
+    const q = b.c.showSteamInstallDialog("620", async () => false);
+    await vi.advanceTimersByTimeAsync(3000);
+    await b.c.onInput("home");
+    await vi.advanceTimersByTimeAsync(0);
+    await q;
+    expect(b.input.setMode).toHaveBeenLastCalledWith("all");
+  });
+});
+
 describe("SessionController: InputPlumber mode follows the session (I2)", () => {
   const deferred = () => { let res!: () => void; const p = new Promise<void>((r) => { res = r; }); return { p, res }; };
 
@@ -488,5 +592,197 @@ describe("SessionController: InputPlumber mode follows the session (I2)", () => 
     await first; await second;
     expect(s.c.state).toEqual({ kind: "inGame", gameId: "steam:620" });
     expect(calls).toEqual(["mode:all", "overlay:true", "mode:pass", "overlay:false"]);
+  });
+});
+
+describe("SessionController: Steam restarts never hit a running game (finding 4)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  const deferred = () => { let res!: () => void; const p = new Promise<void>((r) => { res = r; }); return { p, res }; };
+
+  function mk() {
+    let apps: number[] | null = [];
+    const gamescope = {
+      showOverlay: vi.fn(async () => {}), focusApp: vi.fn(async () => {}), focusLauncher: vi.fn(async () => {}),
+      focusableApps: vi.fn(async () => apps), retagSteamWindows: vi.fn(async () => 0),
+      findWindowByClass: vi.fn(async () => 99), focusWindow: vi.fn(async () => {}), clearFocusWindow: vi.fn(async () => {}),
+    };
+    const steam = { launch: vi.fn(), closeGame: vi.fn(async () => {}), restartHidden: vi.fn(async () => {}), openInstallDialog: vi.fn() };
+    const emitted: SessionState[] = [];
+    const c = new SessionController({ gamescope: gamescope as never, input: null, steam: steam as never,
+      windowId: 1, now: () => Date.now(), emit: (s) => emitted.push(s) });
+    return { c, gamescope, steam, emitted, setApps: (a: number[] | null) => { apps = a; } };
+  }
+
+  it("restartSteam waits while a game runs and restarts once home", async () => {
+    const s = mk();
+    s.setApps([620]);
+    await s.c.launch(game);
+    await s.c.tick();
+    expect(s.c.state.kind).toBe("inGame");
+    let done = false;
+    const p = s.c.restartSteam().then(() => { done = true; });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(s.steam.restartHidden).not.toHaveBeenCalled();
+    expect(done).toBe(false);
+    await s.c.closeGame();
+    await vi.advanceTimersByTimeAsync(1000);
+    await p;
+    expect(s.steam.restartHidden).toHaveBeenCalledTimes(1);
+  });
+
+  it("restartSteam waits while a Steam window is framed above the launcher", async () => {
+    const s = mk();
+    let started = false;
+    const dialog = s.c.showSteamInstallDialog("620", async () => started);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.c.busy).toBe(true);
+    const p = s.c.restartSteam();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(s.steam.restartHidden).not.toHaveBeenCalled();
+    started = true;
+    await vi.advanceTimersByTimeAsync(3000);
+    await dialog; await p;
+    expect(s.steam.restartHidden).toHaveBeenCalledTimes(1);
+  });
+
+  it("a launch that timed out but is still watched for its window holds the restart until the watch ends or the game ends", async () => {
+    // (a) the watch expires: the restart runs after 10 minutes
+    const a = mk();
+    await a.c.launch(game);
+    await vi.advanceTimersByTimeAsync(90_000);
+    await a.c.tick();
+    expect(a.c.state).toEqual({ kind: "home" });
+    const pa = a.c.restartSteam();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(a.steam.restartHidden).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5 * 60_000 + 2000);
+    await pa;
+    expect(a.steam.restartHidden).toHaveBeenCalledTimes(1);
+
+    // (b) the slow game's window appears: it is adopted, and the restart waits until it is closed
+    const b = mk();
+    await b.c.launch(game);
+    await vi.advanceTimersByTimeAsync(90_000);
+    await b.c.tick();
+    const pb = b.c.restartSteam();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(b.steam.restartHidden).not.toHaveBeenCalled();
+    b.setApps([620]);
+    await b.c.tick();
+    expect(b.c.state).toEqual({ kind: "inGame", gameId: "steam:620" });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(b.steam.restartHidden).not.toHaveBeenCalled();
+    await b.c.closeGame();
+    await vi.advanceTimersByTimeAsync(1000);
+    await pb;
+    expect(b.steam.restartHidden).toHaveBeenCalledTimes(1);
+  });
+
+  it("restart requests made during a game share one restart when home", async () => {
+    const s = mk();
+    s.setApps([620]);
+    await s.c.launch(game);
+    await s.c.tick();
+    const p1 = s.c.restartSteam();
+    await vi.advanceTimersByTimeAsync(2000);
+    const p2 = s.c.restartSteam();
+    await vi.advanceTimersByTimeAsync(2000);
+    await s.c.closeGame();
+    await vi.advanceTimersByTimeAsync(5000);
+    await Promise.all([p1, p2]);
+    expect(s.steam.restartHidden).toHaveBeenCalledTimes(1);
+  });
+
+  it("a launch during a restart waits for Steam to come back, showing that Steam is restarting", async () => {
+    const s = mk();
+    const slow = deferred();
+    s.steam.restartHidden.mockImplementation(() => slow.p);
+    const r = s.c.restartSteam();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.steam.restartHidden).toHaveBeenCalled();
+    const l = s.c.launch(game);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.c.state).toMatchObject({ kind: "launching", gameId: "steam:620", steamRestarting: true });
+    expect(s.steam.launch).not.toHaveBeenCalled();
+    slow.res();
+    await r; await l;
+    expect(s.steam.launch).toHaveBeenCalledWith("620");
+    expect(s.c.state).toEqual({ kind: "launching", gameId: "steam:620", since: expect.any(Number) });
+  });
+});
+
+describe("SessionController: framed windows are cancelable while they open, and say so (finding 6)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  function mk(windowId: number | null = null) {
+    const gamescope = {
+      findWindowByClass: vi.fn(async () => windowId),
+      focusWindow: vi.fn(async () => {}), clearFocusWindow: vi.fn(async () => {}), focusLauncher: vi.fn(async () => {}),
+    };
+    const input = { setMode: vi.fn(async (_m: string) => {}) };
+    const steam = { openInstallDialog: vi.fn(), connect: vi.fn(), state: vi.fn(async () => ({ installed: true, running: true, signedIn: false })), startHidden: vi.fn(async () => {}) };
+    const busy: unknown[] = [];
+    const c = new SessionController({ gamescope: gamescope as never, input: input as never, steam: steam as never,
+      windowId: 1, now: () => Date.now(), emit: () => {}, emitBusy: (b) => busy.push(b) });
+    return { c, gamescope, input, steam, busy };
+  }
+
+  it("Guide while the install dialog's window is still being looked for cancels at once and stops the search", async () => {
+    const s = mk(null);
+    let outcome: string | undefined;
+    const p = s.c.showSteamInstallDialog("620", async () => false).then((o) => { outcome = o; });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(s.busy).toEqual([{ flow: "installDialog", phase: "opening" }]);
+    await s.c.onInput("home");
+    await vi.advanceTimersByTimeAsync(0);
+    await p;
+    expect(outcome).toBe("canceled");
+    const searches = s.gamescope.findWindowByClass.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(s.gamescope.findWindowByClass.mock.calls.length).toBe(searches);
+    expect(s.busy.at(-1)).toBeNull();
+    expect(s.c.busy).toBe(false);
+  });
+
+  it("Guide while Steam's sign-in window is being looked for cancels it", async () => {
+    const s = mk(null);
+    let done = false;
+    const p = s.c.connectSteam().then(() => { done = true; });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(s.busy).toEqual([{ flow: "signIn", phase: "opening" }]);
+    await s.c.onInput("home");
+    await vi.advanceTimersByTimeAsync(0);
+    await p;
+    expect(done).toBe(true);
+    expect(s.gamescope.focusWindow).not.toHaveBeenCalled();
+  });
+
+  it("reports opening, then open once the window is shown, then nothing", async () => {
+    const s = mk(99);
+    let started = false;
+    const p = s.c.showSteamInstallDialog("620", async () => started);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.busy).toEqual([{ flow: "installDialog", phase: "opening" }, { flow: "installDialog", phase: "open" }]);
+    started = true;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(await p).toBe("started");
+    expect(s.busy.at(-1)).toBeNull();
+  });
+
+  it("showSteamInstallDialog says why it ended: timeout, notShown when no window or not home", async () => {
+    const a = mk(99);
+    const pa = a.c.showSteamInstallDialog("620", async () => false);
+    await vi.advanceTimersByTimeAsync(181_000);
+    expect(await pa).toBe("timeout");
+    const b = mk(null);
+    const pb = b.c.showSteamInstallDialog("620", async () => false);
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(await pb).toBe("notShown");
+    const c = mk(99);
+    c.c.state = { kind: "inGame", gameId: "steam:620" };
+    expect(await c.c.showSteamInstallDialog("620", async () => false)).toBe("notShown");
+    expect(c.steam.openInstallDialog).not.toHaveBeenCalled();
   });
 });

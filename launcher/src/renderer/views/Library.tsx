@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
-import type { Game, SteamState } from "../../shared/types";
-import { EmptyLibrary, emptyLibraryHasAction } from "../components/EmptyLibrary";
+import { useMemo, useRef, useState } from "react";
+import type { Game, SteamLibraryState, SteamState } from "../../shared/types";
+import { canSeeAllSteamGames, EmptyLibrary, emptyLibraryHasAction } from "../components/EmptyLibrary";
 import { Focusable } from "../components/Focusable";
 import { GameCard } from "../components/GameCard";
 import { Keyboard } from "../components/Keyboard";
@@ -11,24 +11,44 @@ import { useFocusGrid, type FocusItem } from "../nav/useFocusGrid";
 
 export const LIBRARY_COLUMNS = 6;
 
-interface Props { input: InputSlot; games: Game[]; steam: SteamState | null; onOpen: (g: Game) => void; onConnect: () => void }
+interface Props {
+  input: InputSlot; games: Game[]; steam: SteamState | null; lib?: SteamLibraryState | null;
+  onOpen: (g: Game) => void; onConnect: () => void; onConnectLibrary?: () => void;
+}
 
-export function Library({ input, games, steam, onOpen, onConnect }: Props) {
+type Filter = "all" | "installed" | "notInstalled";
+const FILTERS: { id: Filter; label: string }[] = [
+  { id: "all", label: "All" }, { id: "installed", label: "Installed" }, { id: "notInstalled", label: "Not installed" },
+];
+
+export function Library({ input, games, steam, lib, onOpen, onConnect, onConnectLibrary }: Props) {
   const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
   const [typing, setTyping] = useState(false);
   const keyboardSlot = useRef<Handler | null>(null);
 
   const q = query.trim().toLowerCase();
-  const shown = [...games].sort(byTitle).filter((g) => !q || g.title.toLowerCase().includes(q));
+  // Sorted and filtered once per change of the list, filter or search, not on every focus move.
+  const sorted = useMemo(() => [...games].sort(byTitle), [games]);
+  const shown = useMemo(() => sorted
+    .filter((g) => filter === "all" || (filter === "installed") === g.installed)
+    .filter((g) => !q || g.title.toLowerCase().includes(q)), [sorted, filter, q]);
+  // An expired web session keeps the cached owned list; the header offers Reconnect instead.
+  const reconnect = !!lib?.expired;
+  const seeAll = (canSeeAllSteamGames(steam, lib) || reconnect) && !!onConnectLibrary;
   const cardRows: FocusItem[][] = [];
   for (let i = 0; i < shown.length; i += LIBRARY_COLUMNS) {
     cardRows.push(shown.slice(i, i + LIBRARY_COLUMNS).map((g) => ({ id: g.id, onAccept: () => onOpen(g) })));
   }
   const openKeyboard = () => setTyping(true);
   const rows: FocusItem[][] = games.length === 0
-    ? [emptyLibraryHasAction(steam) ? [{ id: "connect", onAccept: onConnect }] : []]
-    : [[{ id: "search", onAccept: openKeyboard }], ...cardRows];
-  const grid = useFocusGrid(rows, { row: games.length ? 1 : 0, col: 0 });
+    ? [emptyLibraryHasAction(steam) ? [{ id: "connect", onAccept: onConnect }] : seeAll ? [{ id: "connect", onAccept: onConnectLibrary }] : []]
+    : [
+      [{ id: "search", onAccept: openKeyboard }, ...(seeAll ? [{ id: "seeAll", onAccept: onConnectLibrary }] : [])],
+      FILTERS.map((f) => ({ id: `filter:${f.id}`, onAccept: () => setFilter(f.id) })),
+      ...cardRows,
+    ];
+  const grid = useFocusGrid(rows, { row: games.length ? 2 : 0, col: 0 });
 
   bind(input, (a) => {
     if (typing) return keyboardSlot.current?.(a) ?? false;
@@ -37,7 +57,7 @@ export function Library({ input, games, steam, onOpen, onConnect }: Props) {
   });
 
   if (games.length === 0) {
-    return <main className="view view-library is-empty"><EmptyLibrary steam={steam} focused={grid.focusedId === "connect"} onConnect={onConnect} /></main>;
+    return <main className="view view-library is-empty"><EmptyLibrary steam={steam} lib={lib} focused={grid.focusedId === "connect"} onConnect={onConnect} onConnectLibrary={onConnectLibrary} /></main>;
   }
 
   return (
@@ -49,11 +69,20 @@ export function Library({ input, games, steam, onOpen, onConnect }: Props) {
           <span className="search-text">{query || "Search"}</span>
           {typing && <span className="caret" aria-hidden="true" />}
         </Focusable>
+        {seeAll && (
+          <Focusable focused={!typing && grid.focusedId === "seeAll"} onAccept={onConnectLibrary} className="btn btn-primary">{reconnect ? "Reconnect" : "See all your Steam games"}</Focusable>
+        )}
         <span className="library-count num">{shown.length === 1 ? "1 game" : `${shown.length} games`}</span>
       </div>
-      {shown.length === 0 && <p className="library-none">No games match “{query.trim()}”.</p>}
+      <div className="filter-chips" role="group" aria-label="Filter games">
+        {FILTERS.map((f) => (
+          <Focusable key={f.id} focused={!typing && grid.focusedId === `filter:${f.id}`} onAccept={() => setFilter(f.id)}
+            className="chip" testId="filter-chip" pressed={filter === f.id}>{f.label}</Focusable>
+        ))}
+      </div>
+      {shown.length === 0 && <p className="library-none">{q ? `No games match “${query.trim()}”.` : "No games here."}</p>}
       <div className="library-grid" style={{ gridTemplateColumns: `repeat(${LIBRARY_COLUMNS}, minmax(0, 1fr))` }}>
-        {shown.map((g) => <GameCard key={g.id} game={g} focused={!typing && grid.focusedId === g.id} onOpen={() => onOpen(g)} />)}
+        {shown.map((g) => <GameCard key={g.id} game={g} focused={!typing && grid.focusedId === g.id} onOpen={onOpen} />)}
       </div>
       {typing && (
         <div className="osk-sheet">

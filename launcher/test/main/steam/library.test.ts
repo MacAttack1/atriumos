@@ -3,7 +3,8 @@ import { mkdtempSync, cpSync, readFileSync, writeFileSync, mkdirSync, rmSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { findSteamRoot, readInstalledGames } from "../../../src/main/steam/library";
+import type { Game } from "../../../src/shared/types";
+import { findSteamRoot, readInstalledGames, mergeOwned } from "../../../src/main/steam/library";
 
 const FIX = join(__dirname, "../../fixtures/steam");
 let tmp: string, root: string, sd: string;
@@ -87,5 +88,35 @@ describe("findSteamRoot", () => {
     expect(findSteamRoot("/home/u", () => true)).toBe("/home/u/.local/share/Steam");
     expect(findSteamRoot("/home/u", (p) => p.includes(".var"))).toBe(
       "/home/u/.var/app/com.valvesoftware.Steam/.local/share/Steam");
+  });
+});
+
+describe("mergeOwned", () => {
+  const inst = (appId: string, title: string): Game => ({
+    id: `steam:${appId}`, store: "steam", appId, title, installed: true,
+    art: { portrait: "p", hero: "h" },
+  });
+  it("puts installed first and adds the rest as not installed", () => {
+    const merged = mergeOwned(
+      [inst("620", "Portal 2")],
+      [{ appId: "70", name: "Half-Life" }, { appId: "10", name: "Counter-Strike" }],
+    );
+    expect(merged.map((g) => g.title)).toEqual(["Portal 2", "Counter-Strike", "Half-Life"]);
+    expect(merged[1]).toEqual({
+      id: "steam:10", store: "steam", appId: "10", title: "Counter-Strike", installed: false,
+      art: {
+        portrait: "https://cdn.cloudflare.steamstatic.com/steam/apps/10/library_600x900_2x.jpg",
+        hero: "https://cdn.cloudflare.steamstatic.com/steam/apps/10/library_hero.jpg",
+      },
+    });
+  });
+  it("an owned game that is installed appears once, installed", () => {
+    const merged = mergeOwned([inst("620", "Portal 2")], [{ appId: "620", name: "Portal 2" }]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].installed).toBe(true);
+  });
+  it("owned tools and runtimes are skipped", () => {
+    const merged = mergeOwned([], [{ appId: "228980", name: "Proton 9.0" }, { appId: "5", name: "Steam Linux Runtime 3.0" }]);
+    expect(merged).toEqual([]);
   });
 });

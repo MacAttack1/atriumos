@@ -20,6 +20,7 @@ export function Art({ src, title, kind, className = "" }: Props) {
       alt=""
       draggable={false}
       decoding="async"
+      loading="lazy"
       onError={() => setFailed(src)}
     />
   );

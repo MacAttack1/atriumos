@@ -20,7 +20,9 @@ interface Props {
   onOpenUpdates?: () => void;
 }
 
-export function Home({ input, games, steam, update, onPlay, onOpen, onConnect, onOpenUpdates }: Props) {
+export function Home({ input, games: all, steam, update, onPlay, onOpen, onConnect, onOpenUpdates }: Props) {
+  // Home is for playing: owned games that are not installed appear only in the Library.
+  const games = all.filter((g) => g.installed);
   const banner = update?.kind === "downloaded" && !!onOpenUpdates;
   const hero = featured(games);
   const recent = games.filter((g) => g.lastPlayed).sort(byRecent).slice(0, 10);
@@ -78,7 +80,7 @@ function Shelf({ title, prefix, games, focusedId, onOpen }: { title: string; pre
     <section className="shelf">
       <h2 className="shelf-title">{title}</h2>
       <div className="shelf-track">
-        {games.map((g) => <GameCard key={g.id} game={g} focused={focusedId === `${prefix}:${g.id}`} onOpen={() => onOpen(g)} />)}
+        {games.map((g) => <GameCard key={g.id} game={g} focused={focusedId === `${prefix}:${g.id}`} onOpen={onOpen} />)}
       </div>
     </section>
   );

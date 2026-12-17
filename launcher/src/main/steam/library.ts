@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Game, GameArt } from "../../shared/types";
 import { parseVdf, vdfGet, type VdfObject } from "./vdf";
+import type { OwnedApp } from "./web";
 
 export interface FsApi {
   readFile(path: string): Promise<string>;
@@ -16,8 +17,8 @@ export const defaultFs: FsApi = {
   exists: (p) => fsp.access(p).then(() => true, () => false),
 };
 
-const SKIP_APPIDS = new Set(["228980", "1070560", "1391110", "1628350", "1493710", "2180100", "2805730", "3658110"]);
-const SKIP_NAME = /^(Proton|Steam Linux Runtime|Steamworks Common)/;
+export const SKIP_APPIDS = new Set(["228980", "1070560", "1391110", "1628350", "1493710", "2180100", "2805730", "3658110"]);
+export const SKIP_NAME = /^(Proton|Steam Linux Runtime|Steamworks Common)/;
 const CDN = "https://cdn.cloudflare.steamstatic.com/steam/apps";
 
 export function findSteamRoot(home: string, exists: (p: string) => boolean): string | null {
@@ -29,7 +30,7 @@ export function findSteamRoot(home: string, exists: (p: string) => boolean): str
   return candidates.find((p) => exists(p)) ?? null;
 }
 
-async function libraryFolders(root: string, fs: FsApi): Promise<string[]> {
+export async function libraryFolders(root: string, fs: FsApi): Promise<string[]> {
   const fallback = [root];
   try {
     const vdf = parseVdf(await fs.readFile(join(root, "steamapps/libraryfolders.vdf")));
@@ -110,4 +111,19 @@ export async function readInstalledGames(steamRoot: string, fsApi: FsApi = defau
     const la = a.lastPlayed ?? -1, lb = b.lastPlayed ?? -1;
     return lb - la || a.title.localeCompare(b.title);
   });
+}
+
+export function mergeOwned(installed: Game[], owned: OwnedApp[]): Game[] {
+  const seen = new Set(installed.map((g) => g.appId));
+  const extra: Game[] = [];
+  for (const { appId, name } of owned) {
+    if (seen.has(appId) || SKIP_APPIDS.has(appId) || SKIP_NAME.test(name)) continue;
+    seen.add(appId);
+    extra.push({
+      id: `steam:${appId}`, store: "steam", appId, title: name, installed: false,
+      art: { portrait: `${CDN}/${appId}/library_600x900_2x.jpg`, hero: `${CDN}/${appId}/library_hero.jpg` },
+    });
+  }
+  extra.sort((a, b) => a.title.localeCompare(b.title));
+  return [...installed, ...extra];
 }

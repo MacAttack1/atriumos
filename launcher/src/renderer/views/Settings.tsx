@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
-import type { ChangeEntry, ReleaseInfo, SteamState, UpdateState } from "../../shared/types";
+import { useEffect, useRef, useState } from "react";
+import type { ChangeEntry, ReleaseInfo, SteamLibraryState, SteamState, UpdateState } from "../../shared/types";
 import { Focusable } from "../components/Focusable";
 import { ACCENTS } from "../accent";
+import { syncedText } from "../format";
 import { bind, type InputSlot } from "../nav/bind";
 import { useFocusGrid, type FocusItem } from "../nav/useFocusGrid";
 
@@ -11,6 +12,9 @@ interface Props {
   accent: string;
   onAccent: (c: string) => void;
   onConnect: () => void;
+  lib?: SteamLibraryState | null;
+  onConnectLibrary?: () => void;
+  onDisconnectLibrary?: () => void;
   release: ReleaseInfo | null;
   update?: UpdateState | null;
   updateBusy?: boolean;
@@ -56,20 +60,40 @@ function steamLine(s: SteamState | null): string {
   return s.running ? "Signed in and running in the background." : "Signed in.";
 }
 
-export function Settings({ input, steam, accent, onAccent, onConnect, release, update, updateBusy = false, focusUpdates, onCheck, onDownload, onRestart, loadChangelog }: Props) {
+export function Settings({ input, steam, accent, onAccent, onConnect, lib, onConnectLibrary, onDisconnectLibrary, release, update, updateBusy = false, focusUpdates, onCheck, onDownload, onRestart, loadChangelog }: Props) {
   const kind = update?.kind;
   const action = updateBusy ? null : kind === "downloaded" ? { label: "Restart to update", run: onRestart }
     : kind === "available" ? { label: "Download", run: onDownload } : { label: "Check for updates", run: onCheck };
   const act = () => { action?.run?.(); };
   const changes = useChangelog(update, loadChangelog);
   const canConnect = !!steam && steam.installed && !steam.signedIn;
+  // An expired session can always be reconnected: it was connected before.
+  const libActionable = !!lib && (lib.connected || lib.expired || !!steam?.signedIn);
+  // Disconnect forgets the owned list, so it takes a second press (like the power confirmations).
+  const [confirming, setConfirmingState] = useState(false);
+  const confirmingRef = useRef(false);
+  const setConfirming = (v: boolean) => { confirmingRef.current = v; setConfirmingState(v); };
+  const libraryAction = () => {
+    if (!lib?.connected) { onConnectLibrary?.(); return; }
+    if (!confirmingRef.current) { setConfirming(true); return; }
+    setConfirming(false);
+    onDisconnectLibrary?.();
+  };
+  const libraryLabel = lib?.connected ? (confirming ? "Press again to disconnect" : "Disconnect") : lib?.expired ? "Reconnect" : "Connect";
+  const synced = lib ? syncedText(lib.lastSync) : null;
+  const libraryLine = !lib ? "" : lib.connected ? `Connected${synced ? ` · ${synced}` : ""}`
+    : lib.expired ? `Sign-in expired${synced ? ` · ${synced}` : ""}` : "Not connected";
   const rows: FocusItem[][] = [
     canConnect ? [{ id: "connect", onAccept: onConnect }] : [],
+    lib && libActionable ? [{ id: "library", onAccept: libraryAction }] : [],
     ACCENTS.map((a) => ({ id: `accent:${a.color}`, onAccept: () => onAccent(a.color) })),
     [{ id: "update", onAccept: act }],
   ];
-  const grid = useFocusGrid(rows, { row: focusUpdates ? 2 : 0, col: 0 });
-  bind(input, grid.handle);
+  const grid = useFocusGrid(rows, { row: focusUpdates ? 3 : canConnect ? 0 : 2, col: 0 });
+  bind(input, (a) => {
+    if (confirmingRef.current && a !== "accept") setConfirming(false); // anything else cancels the confirmation
+    return grid.handle(a);
+  });
 
   return (
     <main className="view view-settings">
@@ -83,6 +107,18 @@ export function Settings({ input, steam, accent, onAccent, onConnect, release, u
             <Focusable focused={grid.focusedId === "connect"} onAccept={onConnect} className="btn btn-primary">Connect Steam</Focusable>
           )}
         </section>
+
+        {lib && (
+          <section className="setting">
+            <h2 className="setting-title">Steam library</h2>
+            <p className="setting-line">{libraryLine}</p>
+            {lib.expired && <p className="setting-line">Your owned games stay listed. Reconnect to keep them up to date.</p>}
+            {libActionable ? (
+              <Focusable focused={grid.focusedId === "library"} onAccept={libraryAction}
+                className={`btn${lib.connected && !confirming ? "" : " btn-primary"}`}>{libraryLabel}</Focusable>
+            ) : <p className="setting-line">Sign in to Steam first.</p>}
+          </section>
+        )}
 
         <section className="setting">
           <h2 className="setting-title">Accent color</h2>
