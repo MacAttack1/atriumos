@@ -47,6 +47,8 @@ jobs:
             --build-arg BASE="$image" \
             --build-arg IMAGE_REF="ghcr.io/$owner/${{ matrix.name }}:latest" \
             -f iso/Containerfile.live -t localhost/${{ matrix.name }}-live:latest iso
+      - name: Check installer can prepare /var on the target
+        run: sudo bash iso/tests/installer-var-check.sh localhost/${{ matrix.name }}-live:latest
       - name: Prepare output folder
         run: mkdir -p output
       - name: Build ISO
