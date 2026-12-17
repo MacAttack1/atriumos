@@ -1,8 +1,7 @@
 import type { DownloadItem, DownloadsSnapshot, Game, SteamLibraryState } from "../../shared/types";
 import { drives, type StatFs } from "../downloads/drives";
 import { SteamDownloads } from "../downloads/steam";
-import type { SteamClient } from "./client";
-import { SteamInstaller, type InstallResult } from "./install";
+import { SteamInstaller, type DialogOutcome, type InstallResult } from "./install";
 import { libraryFolders, mergeOwned, type FsApi } from "./library";
 import { SteamWebLibrary } from "./web";
 
@@ -25,29 +24,23 @@ export interface SteamServiceDeps {
   steamRoot: () => string | null;
   readGames: (root: string) => Promise<Game[]>;
   fs: FsApi;
-  client: SteamClient;
   /** The framed flows of the session controller. */
   connectSteamLibrary(openWindow: () => Promise<SignInWindow>): Promise<boolean>;
-  showSteamInstallDialog(appId: string, started: () => Promise<boolean>): Promise<void>;
+  showSteamInstallDialog(appId: string, started: () => Promise<boolean>): Promise<DialogOutcome>;
+  /** Restarts Steam hidden once no game is running (the session controller). */
+  restartSteam(): Promise<void>;
   openSignIn: () => Promise<SignInWindow>;
   web: SteamWebAccess;
   readCache: () => Promise<string | null>;
   writeCache: (text: string) => Promise<void>;
   /** Writes a file, creating its parent folders. */
   writeFile: (path: string, text: string, mode: number) => Promise<void>;
+  removeFile: (path: string) => Promise<void>;
   statfs: StatFs;
   now: () => number;
   sleep: (ms: number) => Promise<void>;
   setInterval: (fn: () => void, ms: number) => unknown;
   clearInterval: (h: unknown) => void;
-}
-
-/**
- * A download has really begun: Steam has filled in the bytes. The manifest the installer writes
- * already reads as "downloading" (StateFlags 1026) with no bytes, so the state alone says nothing.
- */
-function started(item: DownloadItem | undefined): boolean {
-  return !!item && ((item.bytesTotal ?? 0) > 0 || item.bytesDone > 0);
 }
 
 const isSdCard = (p: string) => p.startsWith("/run/media/");
@@ -65,15 +58,13 @@ export class SteamService {
   constructor(private readonly d: SteamServiceDeps) {
     this.downloadsReader = new SteamDownloads(d.steamRoot, d.fs, d.now);
     this.installer = new SteamInstaller({
-      client: d.client,
+      restartSteam: d.restartSteam,
       writeFile: d.writeFile,
+      readFile: (p) => d.fs.readFile(p),
+      removeFile: d.removeFile,
       exists: (p) => d.fs.exists(p),
-      progress: async (appId) => {
-        const item = await this.item(appId);
-        return item ? { started: started(item) } : null;
-      },
       sleep: d.sleep,
-      showDialog: (appId) => d.showSteamInstallDialog(appId, async () => started(await this.item(appId))),
+      showDialog: (appId, started) => d.showSteamInstallDialog(appId, started),
     });
   }
 

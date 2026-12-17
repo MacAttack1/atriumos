@@ -211,7 +211,7 @@ export function App() {
   );
 
   if (session.kind === "inGame") return <div className="app is-ingame" />;
-  if (session.kind === "launching") return <div className="app"><Launching game={byId(session.gameId)} /></div>;
+  if (session.kind === "launching") return <div className="app"><Launching game={byId(session.gameId)} steamRestarting={session.steamRestarting === true} /></div>;
   if (session.kind === "overlay") {
     return (
       <div className="app is-overlay">

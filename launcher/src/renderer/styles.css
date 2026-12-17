@@ -548,6 +548,7 @@ html:has(.app.is-overlay), html:has(.app.is-overlay) body { background: transpar
 }
 .launching-content { position: relative; display: grid; gap: 1.25rem; width: min(32rem, 100%); }
 .launching-title { font-size: 2rem; font-weight: 700; letter-spacing: -0.02em; }
+.launching-note { margin-top: 0.5rem; color: var(--muted); font-size: 1.125rem; }
 .launching-bar { position: relative; height: 0.25rem; border-radius: 999px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
 .launching-bar span {
   position: absolute;

@@ -1,16 +1,24 @@
 import { join } from "node:path";
 import type { InstallResult } from "../../shared/types";
-import type { SteamClient } from "./client";
 
 export type { InstallResult };
 
+/**
+ * How Steam's install dialog ended: the download started, the user cancelled (Guide), it timed out,
+ * or it could not be shown at all (not home, another Steam window framed, no window appeared).
+ */
+export type DialogOutcome = "started" | "cancelled" | "timeout" | "notShown";
+
 export interface SteamInstallerDeps {
-  client: SteamClient;
+  /** Restarts Steam hidden (the controller waits until no game is running). */
+  restartSteam(): Promise<void>;
   writeFile(path: string, text: string, mode: number): Promise<void>;
+  readFile(path: string): Promise<string>;
+  removeFile(path: string): Promise<void>;
   exists(path: string): Promise<boolean>;
-  progress(appId: string): Promise<{ started: boolean } | null>;
   sleep(ms: number): Promise<void>;
-  showDialog(appId: string): Promise<void>;
+  /** Steam's own install dialog (fallback); `started` reports whether Steam has taken the manifest over. */
+  showDialog(appId: string, started: () => Promise<boolean>): Promise<DialogOutcome>;
 }
 
 const BATCH_MS = 5000;
@@ -55,17 +63,44 @@ export class SteamInstaller {
     this.inFlight.add(key);
     try {
       if (await this.d.exists(path)) return "alreadyQueued";
-      await this.d.writeFile(path, manifestText(appId, name), 0o644);
-      await this.restartOnce();
-      for (let waited = 0; waited < POLL_LIMIT_MS; waited += POLL_MS) {
-        if ((await this.d.progress(appId))?.started) return "queued";
-        await this.d.sleep(POLL_MS);
+      const text = manifestText(appId, name);
+      await this.d.writeFile(path, text, 0o644);
+      // Ruling R5: Steam has adopted the manifest once the file differs from what we wrote (new
+      // StateFlags, LastUpdated, sizes...). A game queued behind another download has no bytes yet,
+      // so bytes alone would open Steam's dialog for nothing.
+      const adopted = async () => {
+        try { return (await this.d.readFile(path)) !== text; } catch { return false; }
+      };
+      let outcome: DialogOutcome;
+      try {
+        await this.restartOnce();
+        for (let waited = 0; waited < POLL_LIMIT_MS; waited += POLL_MS) {
+          if (await adopted()) return "queued";
+          await this.d.sleep(POLL_MS);
+        }
+        if (await adopted()) return "queued";
+        outcome = await this.d.showDialog(appId, adopted);
+      } catch (e) {
+        await this.removeIfUntouched(path, text);
+        throw e;
       }
-      if ((await this.d.progress(appId))?.started) return "queued";
-      await this.d.showDialog(appId);
-      return "dialog";
+      if (outcome === "started") return "dialog";
+      if (await adopted()) return "queued";
+      // Nothing started: a manifest left behind would show 0 MB in Downloads forever and make every
+      // later Install answer alreadyQueued.
+      await this.removeIfUntouched(path, text);
+      return "notStarted";
     } finally {
       this.inFlight.delete(key);
+    }
+  }
+
+  /** Deletes the manifest only while it is still exactly what we wrote (Steam has not touched it). */
+  private async removeIfUntouched(path: string, text: string): Promise<void> {
+    try {
+      if ((await this.d.readFile(path)) === text) await this.d.removeFile(path);
+    } catch (e) {
+      console.error(`atrium: could not remove the unused manifest ${path}`, e);
     }
   }
 
@@ -80,7 +115,7 @@ export class SteamInstaller {
           throw e;
         }
         this.batch = null; // later installs start their own batch
-        await this.d.client.restartHidden();
+        await this.d.restartSteam();
       })();
     }
     return this.batch;

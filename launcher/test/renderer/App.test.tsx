@@ -294,6 +294,16 @@ describe("App", () => {
     await waitFor(() => expect(api.library.mock.calls.length).toBe(before + 1));
   });
 
+  it("a launch that waits for a Steam restart says Steam is restarting", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    session({ kind: "launching", gameId: "steam:620", since: 0, steamRestarting: true });
+    expect(screen.getByText("Steam is restarting…")).toBeTruthy();
+    session({ kind: "launching", gameId: "steam:620", since: 1 });
+    expect(screen.queryByText("Steam is restarting…")).toBeNull();
+    expect(screen.getByText("Starting Portal 2…")).toBeTruthy();
+  });
+
   it("an owned game that is not installed never appears on Home", async () => {
     const owned: Game = { ...game("70", "Aardvark Quest"), installed: false, sizeBytes: undefined };
     fake([owned, game("440", "Zed Fortress")]);
@@ -563,6 +573,14 @@ describe("Steam library: filters, install, connect", () => {
     press("accept");
     expect(api.install).toHaveBeenCalledWith("steam:70");
     await screen.findByText("Queued — see Downloads");
+  });
+
+  it("an install Steam never started (dialog cancelled) says so instead of Queued", async () => {
+    await openOwned();
+    api.install.mockResolvedValue("notStarted");
+    press("accept");
+    await screen.findByText("The download didn't start. Press Install to try again.");
+    expect(screen.queryByText("Queued — see Downloads")).toBeNull();
   });
 
   it("install errors say the download could not start", async () => {

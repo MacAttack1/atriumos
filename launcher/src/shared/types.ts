@@ -4,13 +4,19 @@ export interface GameArt { portrait: string; hero: string; logo?: string }
 export interface Game { id: string /* "steam:620" */; store: Store; appId: string; title: string;
   installed: boolean; sizeBytes?: number; lastPlayed?: number /* unix s */; art: GameArt }
 export type InputAction = "up"|"down"|"left"|"right"|"accept"|"back"|"home"|"quick"|"tabPrev"|"tabNext"|"action"|"context";
-export type SessionState = { kind: "home" } | { kind: "launching"; gameId: string; since: number }
+/** launching.steamRestarting: the launch waits for a Steam restart (after an Install) to finish first. */
+export type SessionState = { kind: "home" } | { kind: "launching"; gameId: string; since: number; steamRestarting?: true }
   | { kind: "inGame"; gameId: string }
   /** quick: opened by the in-game Quick Menu chord, so the renderer opens the Quick Menu over the panel. */
   | { kind: "overlay"; gameId: string; quick?: true };
 export interface SystemStatus { batteryPercent: number|null; charging: boolean; wifiConnected: boolean;
   wifiSsid: string|null; brightness: number|null /* 0-100 */; volume: number|null /* 0-100 */;
   muted: boolean; bluetoothOn: boolean|null; powerProfile: "power-saver"|"balanced"|"performance"|null }
+/**
+ * A Steam window the launcher frames above itself, while it is being opened or once it is open;
+ * null when there is none. Input goes to that window (or cancels it), never to the launcher page.
+ */
+export type BusyState = { flow: "signIn" | "webSignIn" | "installDialog"; phase: "opening" | "open" } | null;
 export interface ReleaseInfo { name: string; version: string }
 export interface SteamState { installed: boolean; signedIn: boolean; running: boolean }
 export interface OsVersion { version: string|null; digest: string; timestamp: string|null; revision: string|null }
@@ -63,7 +69,8 @@ export const IPC = { library:"library", launch:"launch", closeGame:"closeGame", 
  * list was last fetched, in ms (Date.now()), or null when nothing is cached.
  */
 export interface SteamLibraryState { connected: boolean; expired: boolean; lastSync: number | null }
-export type InstallResult = "queued" | "dialog" | "alreadyQueued";
+/** notStarted: Steam never took the download (its dialog was cancelled, timed out or could not be shown). */
+export type InstallResult = "queued" | "dialog" | "alreadyQueued" | "notStarted";
 
 export type DownloadState = "queued" | "downloading" | "paused" | "done" | "failed";
 export interface DownloadItem { gameId: string; store: Store; title: string; state: DownloadState;

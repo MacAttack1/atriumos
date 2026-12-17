@@ -360,7 +360,7 @@ describe("wireServices: Steam library, installs and downloads", () => {
     await expect(m.handlers.get("install")!({}, "epic:400")).rejects.toThrow();
   });
 
-  it("install shows Steam's install dialog when no download starts", async () => {
+  it("install shows Steam's install dialog when no download starts; a cancelled dialog leaves no manifest", async () => {
     const { home, root } = steamHome();
     // gamescope lists window 5, whose class is steam; Steam is not installed, so restarts do nothing.
     const run = vi.fn(async (cmd: string, args: string[]) => {
@@ -379,7 +379,9 @@ describe("wireServices: Steam library, installs and downloads", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(existsSync(join(root, "steamapps/appmanifest_400.acf"))).toBe(true);
     await w.controller.onInput("home"); // Guide closes the dialog
-    expect(await p).toBe("dialog");
+    // Nothing started: the manifest we wrote is removed again, so Downloads shows no ghost and Install works again.
+    expect(await p).toBe("notStarted");
+    expect(existsSync(join(root, "steamapps/appmanifest_400.acf"))).toBe(false);
   });
 
   it("launch ignores a game that is owned but not installed", async () => {

@@ -62,7 +62,7 @@ export function GamePage({ input, game, onPlay, onInstall, loadDownloads, onView
     setMessage(null);
     const settle = (m: string) => { startingRef.current = false; setStarting(false); setMessage(m); };
     onInstall(game).then(
-      () => settle("Queued — see Downloads"),
+      (r) => settle(r === "notStarted" ? "The download didn't start. Press Install to try again." : "Queued — see Downloads"),
       () => settle("Couldn't start the download."),
     );
   };

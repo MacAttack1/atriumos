@@ -49,6 +49,8 @@ export interface WireDeps {
   sleep?: (ms: number) => Promise<void>;
   /** Writes a Steam app manifest, creating its parent folder. */
   writeFile?: (path: string, text: string, mode: number) => Promise<void>;
+  /** Removes an unused Steam app manifest. */
+  removeFile?: (path: string) => Promise<void>;
 }
 
 const OWNED_CACHE = "steam-owned.json";
@@ -80,10 +82,15 @@ function ownedCache(userData: string | undefined): { read(): Promise<string | nu
   };
 }
 
+/** Local file writes are bounded too: a hung SD card must not hang an install forever. */
+const FILE_TIMEOUT_MS = 10_000;
+
 async function writeFileWithParents(path: string, text: string, mode: number): Promise<void> {
-  await fsp.mkdir(dirname(path), { recursive: true });
-  await fsp.writeFile(path, text, { mode });
+  await withTimeout(fsp.mkdir(dirname(path), { recursive: true }), FILE_TIMEOUT_MS, "mkdir");
+  await withTimeout(fsp.writeFile(path, text, { mode }), FILE_TIMEOUT_MS, "manifest write");
 }
+
+const removeFile = (path: string) => withTimeout(fsp.unlink(path), FILE_TIMEOUT_MS, "manifest remove");
 
 export interface Wired {
   controller: SessionController;
@@ -119,13 +126,15 @@ export function wireServices(win: WindowLike, deps: WireDeps): Wired {
   const clearIv = deps.clearInterval ?? ((hd) => clearInterval(hd as ReturnType<typeof setInterval>));
   const cache = ownedCache(deps.userData);
   const steamLib = new SteamService({
-    steamRoot, readGames, fs: defaultFs, client: steam,
+    steamRoot, readGames, fs: defaultFs,
     connectSteamLibrary: (open) => controller.connectSteamLibrary(open),
     showSteamInstallDialog: (appId, started) => controller.showSteamInstallDialog(appId, started),
+    restartSteam: () => controller.restartSteam(),
     openSignIn: deps.openSteamWebSignIn ?? (async () => { throw new Error("no Steam web sign-in window"); }),
     web: deps.steamWeb ?? noSteamWeb,
     readCache: cache.read, writeCache: cache.write,
     writeFile: deps.writeFile ?? writeFileWithParents,
+    removeFile: deps.removeFile ?? removeFile,
     statfs: deps.statfs ?? ((p: string) => fsp.statfs(p)),
     now: deps.now ?? Date.now,
     sleep: deps.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))),
