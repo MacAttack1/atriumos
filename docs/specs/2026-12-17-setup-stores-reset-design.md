@@ -22,7 +22,7 @@ The owner plans a public release, so all of this must work for people who are no
 3. **Epic, GOG, Amazon:** sign in, sync the library, install, update, uninstall, launch (main design §7.4).
 4. **Downloads tab:** one list for all stores: progress, speed, pause, resume, cancel, reorder, free storage. Full control for Epic, GOG and Amazon; for Steam, whatever Steam supports (main design §5).
 5. **Settings** has a home for every setup step: Language, Wi-Fi, Accounts (each store: connected or not, sign in, sign out), Emulation folders, Phone. Plus **System → Factory reset**.
-6. **Factory reset** returns the device to the state right after installation: all games, saves, downloads, files, Wi-Fi networks, store sign-ins and settings erased, system settings back to defaults, setup runs again. AtriumOS stays on the version currently installed (nothing is downloaded).
+6. **Factory reset** returns the device to the state right after installation: all games on the internal drive, saves, downloads, files, Wi-Fi networks, store sign-ins and settings erased, system settings back to defaults, setup runs again. AtriumOS stays on the version currently installed (nothing is downloaded).
 7. **Boot:** no GRUB menu on a normal boot; a custom animated boot splash; the same bird motif in the launcher's own loading moments.
 8. **American English** in every user-facing string, doc, comment and file name, enforced by an automated check.
 
@@ -100,11 +100,11 @@ The owner asked for "a factory reset that resets the OS". Approach 1 resets ever
 - Install location: the internal drive by default; SD cards and extra drives selectable in Settings (Storage) and at install time when more than one is available.
 
 ### 7.4 Factory reset
-- **Settings → System → Factory reset.** One screen lists exactly what will be erased (installed games with total size, saves not synced to the cloud, store sign-ins, Wi-Fi networks, files in the home folder, settings) and what stays (AtriumOS version, the user account name).
+- **Settings → System → Factory reset.** One screen lists exactly what will be erased (games installed on the internal drive with total size, saves not synced to the cloud, store sign-ins, Wi-Fi networks, files in the home folder, settings) and what stays (AtriumOS version, the user account name).
 - Confirmation: **hold A for 5 seconds** on a red "Erase everything" button; releasing early cancels. Then a final screen "Erasing…" with no cancel once started.
 - What it does, as root via a fixed-verb helper: stop the gaming session and Steam; sign out of all stores (delete their tokens); erase the user's home contents; forget Wi-Fi networks and Bluetooth pairings; reset changed system settings to the image defaults, except the user account and the machine's identity needed to boot; remove AtriumOS setup state so setup runs; reboot.
 - *Designer's call, from the owner's "resets the OS":* "system settings" covers everything changed after installation, not only `/etc`: packages layered with rpm-ostree and removed overrides (`rpm-ostree reset`, which works offline from the local repository and takes effect on the reboot), system-wide Flatpaks, other user accounts, extra systemd units and the hostname. Kept: the installer-created user account (emptied), the machine identity, the NVIDIA Secure Boot key enrollment (firmware state, not touchable from the OS), and the GRUB fallback entry for the previous OS version.
-- External drives: [OWNER DECISION PENDING — see §10].
+- External drives (*owner's decision*): SD cards and any drive other than the internal one are never touched: no erasing, no formatting. After the reset AtriumOS can find the games on them again. The confirmation screen says SD cards and other drives are left as they are, and the erase list counts only games on the internal drive.
 - Power loss during reset must still leave a bootable system that either finishes the reset or starts setup.
 
 ### 7.5 Boot
@@ -144,5 +144,5 @@ Verification: launcher and helper logic get automated tests; anything that only 
 - Packaging `legendary`, `gogdl`, `nile` and `umu-launcher` into the image.
 
 ## 10. Owner decisions
-- Factory reset and external drives (SD cards, extra drives that hold games): pending.
+- Factory reset leaves SD cards and other drives alone (2026-12-17).
 
