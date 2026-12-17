@@ -55,6 +55,19 @@ if in_image; then
   done
 fi
 
+# --- Steam Deck extras ---------------------------------------------------------------
+# Valve's speaker tuning for the Deck (Bazzite's steamdeck-dsp package).
+if in_image; then
+  check "package steamdeck-dsp installed" rpm -q steamdeck-dsp
+else
+  check "build.sh installs steamdeck-dsp" grep -qE 'dnf5 install .*\bsteamdeck-dsp\b' "$REPO/build_files/build.sh"
+fi
+# In Gaming Mode nothing takes over the power key the way Plasma does, so logind's default
+# (power off on a short press) would apply. A short press sleeps; a long press powers off.
+LOGIND_CONF="$(r /usr/lib/systemd/logind.conf.d/50-atriumos-power-key.conf)"
+check "logind: short power press sleeps" grep -qx 'HandlePowerKey=suspend' "$LOGIND_CONF"
+check "logind: long power press powers off" grep -qx 'HandlePowerKeyLongPress=poweroff' "$LOGIND_CONF"
+
 # --- Task 7 (launcher plan): system controls ---------------------------------
 if in_image; then
   for p in wireplumber NetworkManager bluez; do check "base provides $p" rpm -q "$p"; done
