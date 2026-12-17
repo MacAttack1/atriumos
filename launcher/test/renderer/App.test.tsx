@@ -579,7 +579,7 @@ describe("Steam library: filters, install, connect", () => {
     await screen.findByText("Queued — see Downloads");
   });
 
-  it("an install Steam never started (dialog cancelled) says so instead of Queued", async () => {
+  it("an install Steam never started (dialog canceled) says so instead of Queued", async () => {
     await openOwned();
     api.install.mockResolvedValue("notStarted");
     press("accept");

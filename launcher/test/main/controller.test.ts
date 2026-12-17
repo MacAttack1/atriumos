@@ -690,7 +690,7 @@ describe("SessionController: framed windows are cancelable while they open, and 
     await s.c.onInput("home");
     await vi.advanceTimersByTimeAsync(0);
     await p;
-    expect(outcome).toBe("cancelled");
+    expect(outcome).toBe("canceled");
     const searches = s.gamescope.findWindowByClass.mock.calls.length;
     await vi.advanceTimersByTimeAsync(20_000);
     expect(s.gamescope.findWindowByClass.mock.calls.length).toBe(searches);

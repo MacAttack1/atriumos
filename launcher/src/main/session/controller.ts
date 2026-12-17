@@ -258,7 +258,7 @@ export class SessionController {
    * The user can cancel from the start, also while the window is still being looked for; the renderer
    * is told (emitBusy) so it can say what is happening and that Home cancels.
    * Returns "unavailable" without doing anything when another window is already up or the session is
-   * not home, "notShown" when no window was found, else "cancelled" or "done".
+   * not home, "notShown" when no window was found, else "canceled" or "done".
    */
   private async frame(o: {
     flow: NonNullable<BusyState>["flow"];
@@ -267,34 +267,34 @@ export class SessionController {
     cancelOnBack?: boolean;
     onCancel?: () => void;
     run: (c: FrameControl) => Promise<void>;
-  }): Promise<"unavailable" | "notShown" | "cancelled" | "done"> {
+  }): Promise<"unavailable" | "notShown" | "canceled" | "done"> {
     if (this.connecting || this.state.kind !== "home") return "unavailable";
     this.connecting = true;
     const { gamescope } = this.d;
-    let cancelled = false;
+    let canceled = false;
     let wake: (() => void) | null = null;
     const wait = (ms: number) => new Promise<void>((r) => {
-      if (cancelled) { r(); return; }
+      if (canceled) { r(); return; }
       const h = setTimeout(() => { wake = null; r(); }, ms);
       wake = () => { clearTimeout(h); wake = null; r(); };
     });
-    const control: FrameControl = { cancelled: () => cancelled, wait };
+    const control: FrameControl = { canceled: () => canceled, wait };
     this.cancelOnBack = o.cancelOnBack === true;
-    this.cancelSignIn = () => { cancelled = true; o.onCancel?.(); wake?.(); };
+    this.cancelSignIn = () => { canceled = true; o.onCancel?.(); wake?.(); };
     let shown = false;
-    let result: "notShown" | "cancelled" | "done" = "notShown";
+    let result: "notShown" | "canceled" | "done" = "notShown";
     this.busy$({ flow: o.flow, phase: "opening" });
     try {
       const id = await o.find(control);
-      if (cancelled) {
-        result = "cancelled";
+      if (canceled) {
+        result = "canceled";
       } else if (id !== null) {
         await gamescope.focusWindow(id);
         shown = true;
         this.busy$({ flow: o.flow, phase: "open" });
         if (o.pass) await this.effects(this.token, [() => this.d.input?.setMode("pass")]);
         await o.run(control);
-        result = cancelled ? "cancelled" : "done";
+        result = canceled ? "canceled" : "done";
       }
     } finally {
       this.cancelSignIn = null;
@@ -319,9 +319,9 @@ export class SessionController {
 
   /** Looks for Steam's window every second; stops early when the user cancels. */
   private async findSteamWindow(timeoutMs: number, c: FrameControl): Promise<number | null> {
-    for (let t = 0; t < timeoutMs && !c.cancelled(); t += 1000) {
+    for (let t = 0; t < timeoutMs && !c.canceled(); t += 1000) {
       const id = await this.d.gamescope.findWindowByClass("steam");
-      if (id !== null || c.cancelled()) return id;
+      if (id !== null || c.canceled()) return id;
       await c.wait(1000);
     }
     return null;
@@ -340,9 +340,9 @@ export class SessionController {
       pass: true,
       find: (c) => { steam.connect(); return this.findSteamWindow(30_000, c); },
       run: async (c) => {
-        for (let t = 0; t < 600_000 && !signedIn && !c.cancelled(); t += 2000) {
+        for (let t = 0; t < 600_000 && !signedIn && !c.canceled(); t += 2000) {
           signedIn = (await steam.state()).signedIn;
-          if (!signedIn && !c.cancelled()) await c.wait(2000);
+          if (!signedIn && !c.canceled()) await c.wait(2000);
         }
       },
     });
@@ -387,16 +387,16 @@ export class SessionController {
       pass: true,
       find: (c) => { this.d.steam.openInstallDialog(appId); return this.findSteamWindow(15_000, c); },
       run: async (c) => {
-        for (let t = 0; t < 180_000 && !c.cancelled(); t += 2000) {
+        for (let t = 0; t < 180_000 && !c.canceled(); t += 2000) {
           if (await started()) { outcome = "started"; return; }
-          if (!c.cancelled()) await c.wait(2000);
+          if (!c.canceled()) await c.wait(2000);
         }
       },
     });
     if (r === "unavailable" || r === "notShown") return "notShown";
     if (outcome === "started") return "started";
-    return r === "cancelled" ? "cancelled" : "timeout";
+    return r === "canceled" ? "canceled" : "timeout";
   }
 }
 
-interface FrameControl { cancelled: () => boolean; wait: (ms: number) => Promise<void> }
+interface FrameControl { canceled: () => boolean; wait: (ms: number) => Promise<void> }

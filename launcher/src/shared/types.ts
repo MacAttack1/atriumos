@@ -73,7 +73,7 @@ export const IPC = { library:"library", launch:"launch", closeGame:"closeGame", 
  * list was last fetched, in ms (Date.now()), or null when nothing is cached.
  */
 export interface SteamLibraryState { connected: boolean; expired: boolean; lastSync: number | null }
-/** notStarted: Steam never took the download (its dialog was cancelled, timed out or could not be shown). */
+/** notStarted: Steam never took the download (its dialog was canceled, timed out or could not be shown). */
 export type InstallResult = "queued" | "dialog" | "alreadyQueued" | "notStarted";
 
 export type DownloadState = "queued" | "downloading" | "paused" | "done" | "failed";

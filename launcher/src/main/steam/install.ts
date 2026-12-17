@@ -4,10 +4,10 @@ import type { InstallResult } from "../../shared/types";
 export type { InstallResult };
 
 /**
- * How Steam's install dialog ended: the download started, the user cancelled (Guide), it timed out,
+ * How Steam's install dialog ended: the download started, the user canceled (Guide), it timed out,
  * or it could not be shown at all (not home, another Steam window framed, no window appeared).
  */
-export type DialogOutcome = "started" | "cancelled" | "timeout" | "notShown";
+export type DialogOutcome = "started" | "canceled" | "timeout" | "notShown";
 
 export interface SteamInstallerDeps {
   /** Restarts Steam hidden (the controller waits until no game is running). */

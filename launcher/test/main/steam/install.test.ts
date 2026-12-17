@@ -162,7 +162,7 @@ describe("SteamInstaller", () => {
     expect(s.events.some((e) => e.startsWith("dialog"))).toBe(false);
   });
 
-  for (const outcome of ["cancelled", "timeout", "notShown"] as const) {
+  for (const outcome of ["canceled", "timeout", "notShown"] as const) {
     it(`a dialog that ends ${outcome} removes the untouched manifest and reports notStarted`, async () => {
       const s = setup({ dialog: outcome });
       expect(await s.installer.install("620", "Portal 2", LIB)).toBe("notStarted");
@@ -172,7 +172,7 @@ describe("SteamInstaller", () => {
   }
 
   it("a manifest Steam changed while the dialog was up is kept", async () => {
-    const s = setup({ dialog: "cancelled", duringDialog: (f) => { const m = f.get(acf("620"))!; m.text = adopted(m.text); } });
+    const s = setup({ dialog: "canceled", duringDialog: (f) => { const m = f.get(acf("620"))!; m.text = adopted(m.text); } });
     expect(await s.installer.install("620", "Portal 2", LIB)).toBe("queued");
     expect(s.files.has(acf("620"))).toBe(true);
     expect(s.events.some((e) => e.startsWith("remove"))).toBe(false);

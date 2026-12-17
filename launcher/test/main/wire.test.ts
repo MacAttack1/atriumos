@@ -359,7 +359,7 @@ describe("wireServices: Steam library, installs and downloads", () => {
     await expect(m.handlers.get("install")!({}, "epic:400")).rejects.toThrow();
   });
 
-  it("install shows Steam's install dialog when no download starts; a cancelled dialog leaves no manifest", async () => {
+  it("install shows Steam's install dialog when no download starts; a canceled dialog leaves no manifest", async () => {
     const { home, root } = steamHome();
     // gamescope lists window 5, whose class is steam; Steam is not installed, so restarts do nothing.
     const run = vi.fn(async (cmd: string, args: string[]) => {
