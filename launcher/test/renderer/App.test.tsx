@@ -107,7 +107,7 @@ describe("App", () => {
     press("accept");
     const page = screen.getByTestId("game-page");
     expect(page.textContent).toContain("Portal 2");
-    expect(page.textContent).toContain("12.4 GB");
+    expect(page.textContent).toContain("11.5 GB"); // 12.4e9 bytes in binary units, as Downloads shows it
     expect(focused()?.textContent).toBe("Play");
     press("accept");
     expect(api.launch).toHaveBeenCalledWith("steam:620");
@@ -668,20 +668,54 @@ describe("Steam library: filters, install, connect", () => {
     await screen.findByText("Sign in to Steam first.");
   });
 
-  it("settings shows the Steam library row and disconnects", async () => {
+  it("settings shows the Steam library row; Disconnect asks for a second press", async () => {
     fake();
-    api.steamLibraryState.mockResolvedValue({ connected: true, lastSync: Math.floor(Date.now() / 1000) - 300 });
+    api.steamLibraryState.mockResolvedValue({ connected: true, expired: false, lastSync: Date.now() - 300_000 });
     render(<App />);
     await screen.findByRole("heading", { name: "Portal 2" });
     press("tabNext", "tabNext", "tabNext");
     await screen.findByText(/Connected · Synced 5 minutes ago/);
     press("up");
     expect(focused()?.textContent).toBe("Disconnect");
-    api.steamLibraryState.mockResolvedValue({ connected: false, lastSync: null });
     press("accept");
-    expect(api.disconnectSteamLibrary).toHaveBeenCalled();
+    expect(api.disconnectSteamLibrary).not.toHaveBeenCalled();
+    expect(focused()?.textContent).toBe("Press again to disconnect");
+    press("down"); // moving away cancels
+    press("up");
+    expect(focused()?.textContent).toBe("Disconnect");
+    api.steamLibraryState.mockResolvedValue({ connected: false, expired: false, lastSync: null });
+    press("accept", "accept");
+    expect(api.disconnectSteamLibrary).toHaveBeenCalledTimes(1);
     await screen.findByText("Not connected");
     expect(screen.getByText("Connect")).toBeTruthy();
+  });
+
+  it("an expired Steam web session shows Reconnect in Settings, keeping the last sync time (finding 1)", async () => {
+    fake();
+    api.steamLibraryState.mockResolvedValue({ connected: false, expired: true, lastSync: Date.now() - 2 * 86_400_000 });
+    api.connectSteamLibrary.mockResolvedValue(true);
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    press("tabNext", "tabNext", "tabNext");
+    await screen.findByText(/Sign-in expired · Synced 2 days ago/);
+    press("up");
+    expect(focused()?.textContent).toBe("Reconnect");
+    press("accept");
+    expect(api.connectSteamLibrary).toHaveBeenCalledTimes(1);
+    expect(api.disconnectSteamLibrary).not.toHaveBeenCalled();
+  });
+
+  it("an expired Steam web session keeps the owned games in the Library and offers Reconnect there (finding 1)", async () => {
+    fake(MIXED());
+    api.steamLibraryState.mockResolvedValue({ connected: false, expired: true, lastSync: Date.now() - 86_400_000 });
+    await toLibrary();
+    await waitFor(() => expect(screen.getByText("Reconnect")).toBeTruthy());
+    expect(screen.getAllByTestId("game-card")).toHaveLength(3);
+    expect(screen.queryByText("See all your Steam games")).toBeNull();
+    press("up", "up", "right");
+    expect(focused()?.textContent).toBe("Reconnect");
+    press("accept");
+    expect(api.connectSteamLibrary).toHaveBeenCalledTimes(1);
   });
 });
 

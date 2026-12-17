@@ -80,7 +80,7 @@ function Shelf({ title, prefix, games, focusedId, onOpen }: { title: string; pre
     <section className="shelf">
       <h2 className="shelf-title">{title}</h2>
       <div className="shelf-track">
-        {games.map((g) => <GameCard key={g.id} game={g} focused={focusedId === `${prefix}:${g.id}`} onOpen={() => onOpen(g)} />)}
+        {games.map((g) => <GameCard key={g.id} game={g} focused={focusedId === `${prefix}:${g.id}`} onOpen={onOpen} />)}
       </div>
     </section>
   );

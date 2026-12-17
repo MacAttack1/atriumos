@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ChangeEntry, ReleaseInfo, SteamLibraryState, SteamState, UpdateState } from "../../shared/types";
 import { Focusable } from "../components/Focusable";
 import { ACCENTS } from "../accent";
@@ -67,15 +67,33 @@ export function Settings({ input, steam, accent, onAccent, onConnect, lib, onCon
   const act = () => { action?.run?.(); };
   const changes = useChangelog(update, loadChangelog);
   const canConnect = !!steam && steam.installed && !steam.signedIn;
-  const libActionable = !!lib && (lib.connected || !!steam?.signedIn);
+  // An expired session can always be reconnected: it was connected before.
+  const libActionable = !!lib && (lib.connected || lib.expired || !!steam?.signedIn);
+  // Disconnect forgets the owned list, so it takes a second press (like the power confirmations).
+  const [confirming, setConfirmingState] = useState(false);
+  const confirmingRef = useRef(false);
+  const setConfirming = (v: boolean) => { confirmingRef.current = v; setConfirmingState(v); };
+  const libraryAction = () => {
+    if (!lib?.connected) { onConnectLibrary?.(); return; }
+    if (!confirmingRef.current) { setConfirming(true); return; }
+    setConfirming(false);
+    onDisconnectLibrary?.();
+  };
+  const libraryLabel = lib?.connected ? (confirming ? "Press again to disconnect" : "Disconnect") : lib?.expired ? "Reconnect" : "Connect";
+  const synced = lib ? syncedText(lib.lastSync) : null;
+  const libraryLine = !lib ? "" : lib.connected ? `Connected${synced ? ` · ${synced}` : ""}`
+    : lib.expired ? `Sign-in expired${synced ? ` · ${synced}` : ""}` : "Not connected";
   const rows: FocusItem[][] = [
     canConnect ? [{ id: "connect", onAccept: onConnect }] : [],
-    lib && libActionable ? [{ id: "library", onAccept: lib.connected ? onDisconnectLibrary : onConnectLibrary }] : [],
+    lib && libActionable ? [{ id: "library", onAccept: libraryAction }] : [],
     ACCENTS.map((a) => ({ id: `accent:${a.color}`, onAccept: () => onAccent(a.color) })),
     [{ id: "update", onAccept: act }],
   ];
   const grid = useFocusGrid(rows, { row: focusUpdates ? 3 : canConnect ? 0 : 2, col: 0 });
-  bind(input, grid.handle);
+  bind(input, (a) => {
+    if (confirmingRef.current && a !== "accept") setConfirming(false); // anything else cancels the confirmation
+    return grid.handle(a);
+  });
 
   return (
     <main className="view view-settings">
@@ -93,13 +111,11 @@ export function Settings({ input, steam, accent, onAccent, onConnect, lib, onCon
         {lib && (
           <section className="setting">
             <h2 className="setting-title">Steam library</h2>
-            <p className="setting-line">
-              {lib.connected ? "Connected" : "Not connected"}
-              {lib.connected && syncedText(lib.lastSync) ? ` · ${syncedText(lib.lastSync)}` : ""}
-            </p>
+            <p className="setting-line">{libraryLine}</p>
+            {lib.expired && <p className="setting-line">Your owned games stay listed. Reconnect to keep them up to date.</p>}
             {libActionable ? (
-              <Focusable focused={grid.focusedId === "library"} onAccept={lib.connected ? onDisconnectLibrary : onConnectLibrary}
-                className={`btn${lib.connected ? "" : " btn-primary"}`}>{lib.connected ? "Disconnect" : "Connect"}</Focusable>
+              <Focusable focused={grid.focusedId === "library"} onAccept={libraryAction}
+                className={`btn${lib.connected && !confirming ? "" : " btn-primary"}`}>{libraryLabel}</Focusable>
             ) : <p className="setting-line">Sign in to Steam first.</p>}
           </section>
         )}
