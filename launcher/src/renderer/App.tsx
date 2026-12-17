@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Game, InputAction, ReleaseInfo, SessionState, SteamState, SystemStatus, UpdateState } from "../shared/types";
+import type { Game, InputAction, InstallResult, ReleaseInfo, SessionState, SteamLibraryState, SteamState, SystemStatus, UpdateState } from "../shared/types";
 import { applyAccent, loadAccent, saveAccent } from "./accent";
 import { useInput } from "./input/useInput";
 import type { Handler } from "./nav/bind";
@@ -27,6 +27,7 @@ export function App() {
   const [quickOpen, setQuickOpen] = useState(false);
   const [games, setGames] = useState<Game[] | null>(null);
   const [steam, setSteam] = useState<SteamState | null>(null);
+  const [lib, setLib] = useState<SteamLibraryState | null>(null);
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [release, setRelease] = useState<ReleaseInfo | null>(null);
   const [accent, setAccent] = useState(loadAccent);
@@ -53,6 +54,9 @@ export function App() {
   }, [api]);
   const loadSteam = useCallback(() => {
     api.steamState().then(setSteam, (e) => console.error("atrium: steamState failed", e));
+  }, [api]);
+  const loadLib = useCallback(() => {
+    api.steamLibraryState().then(setLib, (e) => console.error("atrium: steamLibraryState failed", e));
   }, [api]);
   const loadSystem = useCallback(() => {
     api.system().then(setStatus, (e) => console.error("atrium: system failed", e));
@@ -84,12 +88,13 @@ export function App() {
   useEffect(() => {
     loadLibrary();
     loadSteam();
+    loadLib();
     loadSystem();
     api.release().then(setRelease, () => setRelease(null));
     // No need to poll while a game has the whole screen.
     const timer = setInterval(() => { if (lastKind.current !== "inGame") loadSystem(); }, SYSTEM_POLL_MS);
     return () => clearInterval(timer);
-  }, [api, loadLibrary, loadSteam, loadSystem]);
+  }, [api, loadLibrary, loadSteam, loadLib, loadSystem]);
 
   // Session changes come from the main process. Coming back home re-reads the library.
   // A renderer that mounts (or reloads) mid-game asks for the current session once; an event
@@ -130,8 +135,31 @@ export function App() {
       (e) => { done(); console.error("atrium: connectSteam failed", e); },
     );
   };
+  // The library web sign-in and Steam's install dialog own the input while they are up, like connect().
+  const connectLibrary = () => {
+    if (connectingRef.current) return;
+    connectingRef.current = true;
+    setConnecting(true);
+    const done = () => { connectingRef.current = false; setConnecting(false); };
+    api.connectSteamLibrary().then(
+      (ok) => { done(); if (ok) { loadLib(); loadLibrary(); } },
+      (e) => { done(); console.error("atrium: connectSteamLibrary failed", e); },
+    );
+  };
+  const disconnectLibrary = () => {
+    api.disconnectSteamLibrary().then(
+      () => { loadLib(); loadLibrary(); },
+      (e) => console.error("atrium: disconnectSteamLibrary failed", e),
+    );
+  };
+  const install = (g: Game): Promise<InstallResult> => {
+    connectingRef.current = true;
+    return api.install(g.id).finally(() => { connectingRef.current = false; });
+  };
+  const loadDownloads = useCallback(() => api.downloads(), [api]);
   const play = (g: Game) => { void api.launch(g.id); };
   const switchTab = (t: Tab) => { focusUpdates.current = false; setPage(null); setTab(t); };
+  const viewDownloads = () => switchTab("Downloads");
 
   useInput((a: InputAction) => {
     if (connectingRef.current) return; // Steam's sign-in has the input; Guide cancels it in the main process
@@ -160,7 +188,7 @@ export function App() {
       return;
     }
     if (a === "tabPrev" || a === "tabNext") {
-      const i = TABS.indexOf(tab) + (a === "tabNext" ? 1 : -1);
+      const i = (TABS as readonly Tab[]).indexOf(tab) + (a === "tabNext" ? 1 : -1);
       if (i >= 0 && i < TABS.length) switchTab(TABS[i]);
       return;
     }
@@ -195,13 +223,16 @@ export function App() {
     <div className={`app${quickOpen ? " is-dimmed" : ""}`}>
       <TopBar tab={tab} status={status} onTab={switchTab} />
       {games === null ? <main className="view" aria-busy="true" /> : page ? (
-        <GamePage key={page.id} input={pageSlot} game={page} onPlay={play} />
+        <GamePage key={page.id} input={pageSlot} game={page} onPlay={play} onInstall={install} loadDownloads={loadDownloads} onViewDownloads={viewDownloads} />
       ) : tab === "Home" ? (
         <Home key="home" input={viewSlot} games={list} steam={steam} update={update} onPlay={play} onOpen={setPage} onConnect={connect} onOpenUpdates={openUpdates} />
       ) : tab === "Library" ? (
-        <Library key="library" input={viewSlot} games={list} steam={steam} onOpen={setPage} onConnect={connect} />
+        <Library key="library" input={viewSlot} games={list} steam={steam} lib={lib} onOpen={setPage} onConnect={connect} onConnectLibrary={connectLibrary} />
+      ) : tab === "Downloads" ? (
+        <main className="view" key="downloads" />
       ) : (
-        <Settings key="settings" input={viewSlot} steam={steam} accent={accent} onAccent={chooseAccent} onConnect={connect} release={release}
+        <Settings key="settings" input={viewSlot} steam={steam} accent={accent} onAccent={chooseAccent} onConnect={connect}
+          lib={lib} onConnectLibrary={connectLibrary} onDisconnectLibrary={disconnectLibrary} release={release}
           update={update} updateBusy={updateBusy} focusUpdates={focusUpdates.current} onCheck={checkUpdate} onDownload={downloadUpdate}
           onRestart={restartToUpdate} loadChangelog={(a, b) => api.changelog(a, b)} />
       )}

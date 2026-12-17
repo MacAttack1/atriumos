@@ -517,3 +517,112 @@ describe("App while Steam sign-in is open (N1)", () => {
     err.mockRestore();
   });
 });
+
+describe("Steam library: filters, install, connect", () => {
+  const owned = (id: string, title: string): Game => ({ ...game(id, title), installed: false, sizeBytes: undefined, lastPlayed: undefined });
+  const MIXED = () => [game("400", "Portal", 1000), owned("70", "Aardvark Quest"), owned("90", "Zebra Run")];
+  const toLibrary = async () => { render(<App />); await screen.findByRole("heading", { name: "Portal" }); press("tabNext"); };
+
+  it("filter chips show all, installed and not installed", async () => {
+    fake(MIXED());
+    await toLibrary();
+    expect(screen.getAllByTestId("filter-chip").map((c) => c.textContent)).toEqual(["All", "Installed", "Not installed"]);
+    expect(screen.getAllByTestId("game-card")).toHaveLength(3);
+    expect(screen.getByText("3 games")).toBeTruthy();
+    press("up");
+    expect(focused()?.textContent).toBe("All");
+    press("right", "accept");
+    expect(screen.getAllByTestId("game-card")).toHaveLength(1);
+    expect(screen.getByText("1 game")).toBeTruthy();
+    press("right", "accept");
+    expect(screen.getAllByTestId("game-card")).toHaveLength(2);
+    expect(screen.getByText("2 games")).toBeTruthy();
+    expect(screen.getAllByText("Not installed").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("cards load art lazily", async () => {
+    fake(MIXED());
+    await toLibrary();
+    const imgs = document.querySelectorAll("[data-testid='game-card'] img");
+    expect(imgs.length).toBe(3);
+    imgs.forEach((i) => expect(i.getAttribute("loading")).toBe("lazy"));
+  });
+
+  const openOwned = async () => {
+    fake(MIXED());
+    await toLibrary();
+    press("down", "accept"); // first card alphabetically: Aardvark Quest
+    expect(screen.getByTestId("game-page").textContent).toContain("Aardvark Quest");
+  };
+
+  it("not installed game page shows Install and queues it", async () => {
+    await openOwned();
+    expect(focused()?.textContent).toBe("Install");
+    press("accept");
+    expect(api.install).toHaveBeenCalledWith("steam:70");
+    await screen.findByText("Queued — see Downloads");
+  });
+
+  it("install errors say the download could not start", async () => {
+    await openOwned();
+    api.install.mockRejectedValue(new Error("boom"));
+    press("accept");
+    await screen.findByText("Couldn't start the download.");
+  });
+
+  it("a downloading game shows its progress and a link to Downloads", async () => {
+    fake(MIXED());
+    api.downloads.mockResolvedValue({ drives: [], items: [{ gameId: "steam:70", store: "steam", title: "Aardvark Quest",
+      state: "downloading", bytesDone: 420, bytesTotal: 1000, bytesPerSec: 5 }] });
+    await toLibrary();
+    press("down", "accept");
+    await screen.findByText("Downloading 42%");
+    expect(focused()?.textContent).toBe("View downloads");
+    press("accept");
+    expect(screen.queryByTestId("game-page")).toBeNull();
+    expect(screen.getAllByRole("tab").every((t) => t.getAttribute("aria-selected") === "false")).toBe(true);
+  });
+
+  it("see all your Steam games connects the library and reloads", async () => {
+    fake([game("400", "Portal", 1000)]);
+    api.connectSteamLibrary.mockResolvedValue(true);
+    await toLibrary();
+    const before = api.library.mock.calls.length;
+    await waitFor(() => expect(api.steamLibraryState).toHaveBeenCalled());
+    press("up", "up", "right"); // cards -> chips -> search -> See all
+    expect(focused()?.textContent).toBe("See all your Steam games");
+    press("accept");
+    expect(api.connectSteamLibrary).toHaveBeenCalled();
+    await waitFor(() => expect(api.library.mock.calls.length).toBe(before + 1));
+    await waitFor(() => expect(api.steamLibraryState.mock.calls.length).toBe(2));
+  });
+
+  it("ignores input while the install request is pending", async () => {
+    await openOwned();
+    let release!: (r: "queued") => void;
+    api.install.mockImplementation(() => new Promise((res) => { release = res; }));
+    press("accept");
+    press("back");
+    expect(screen.getByTestId("game-page")).toBeTruthy();
+    await act(async () => { release("queued"); });
+    await screen.findByText("Queued — see Downloads");
+    press("back");
+    expect(screen.queryByTestId("game-page")).toBeNull();
+  });
+
+  it("settings shows the Steam library row and disconnects", async () => {
+    fake();
+    api.steamLibraryState.mockResolvedValue({ connected: true, lastSync: Math.floor(Date.now() / 1000) - 300 });
+    render(<App />);
+    await screen.findByRole("heading", { name: "Portal 2" });
+    press("tabNext", "tabNext");
+    await screen.findByText(/Connected · Synced 5 minutes ago/);
+    press("up");
+    expect(focused()?.textContent).toBe("Disconnect");
+    api.steamLibraryState.mockResolvedValue({ connected: false, lastSync: null });
+    press("accept");
+    expect(api.disconnectSteamLibrary).toHaveBeenCalled();
+    await screen.findByText("Not connected");
+    expect(screen.getByText("Connect")).toBeTruthy();
+  });
+});

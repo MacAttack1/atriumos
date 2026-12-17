@@ -3,7 +3,8 @@ import { APP_NAME, type SystemStatus } from "../../shared/types";
 import { BoltIcon, WifiIcon } from "../components/icons";
 
 export const TABS = ["Home", "Library", "Settings"] as const;
-export type Tab = (typeof TABS)[number];
+/** "Downloads" is reachable from a game page; it joins TABS with its own view. */
+export type Tab = (typeof TABS)[number] | "Downloads";
 
 const CLOCK_MS = 30_000;
 const timeText = (d: Date) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });

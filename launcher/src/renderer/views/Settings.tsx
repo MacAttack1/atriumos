@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import type { ChangeEntry, ReleaseInfo, SteamState, UpdateState } from "../../shared/types";
+import type { ChangeEntry, ReleaseInfo, SteamLibraryState, SteamState, UpdateState } from "../../shared/types";
 import { Focusable } from "../components/Focusable";
 import { ACCENTS } from "../accent";
+import { syncedText } from "../format";
 import { bind, type InputSlot } from "../nav/bind";
 import { useFocusGrid, type FocusItem } from "../nav/useFocusGrid";
 
@@ -11,6 +12,9 @@ interface Props {
   accent: string;
   onAccent: (c: string) => void;
   onConnect: () => void;
+  lib?: SteamLibraryState | null;
+  onConnectLibrary?: () => void;
+  onDisconnectLibrary?: () => void;
   release: ReleaseInfo | null;
   update?: UpdateState | null;
   updateBusy?: boolean;
@@ -56,7 +60,7 @@ function steamLine(s: SteamState | null): string {
   return s.running ? "Signed in and running in the background." : "Signed in.";
 }
 
-export function Settings({ input, steam, accent, onAccent, onConnect, release, update, updateBusy = false, focusUpdates, onCheck, onDownload, onRestart, loadChangelog }: Props) {
+export function Settings({ input, steam, accent, onAccent, onConnect, lib, onConnectLibrary, onDisconnectLibrary, release, update, updateBusy = false, focusUpdates, onCheck, onDownload, onRestart, loadChangelog }: Props) {
   const kind = update?.kind;
   const action = updateBusy ? null : kind === "downloaded" ? { label: "Restart to update", run: onRestart }
     : kind === "available" ? { label: "Download", run: onDownload } : { label: "Check for updates", run: onCheck };
@@ -65,10 +69,11 @@ export function Settings({ input, steam, accent, onAccent, onConnect, release, u
   const canConnect = !!steam && steam.installed && !steam.signedIn;
   const rows: FocusItem[][] = [
     canConnect ? [{ id: "connect", onAccept: onConnect }] : [],
+    lib ? [{ id: "library", onAccept: lib.connected ? onDisconnectLibrary : onConnectLibrary }] : [],
     ACCENTS.map((a) => ({ id: `accent:${a.color}`, onAccept: () => onAccent(a.color) })),
     [{ id: "update", onAccept: act }],
   ];
-  const grid = useFocusGrid(rows, { row: focusUpdates ? 2 : 0, col: 0 });
+  const grid = useFocusGrid(rows, { row: focusUpdates ? 3 : canConnect ? 0 : 2, col: 0 });
   bind(input, grid.handle);
 
   return (
@@ -83,6 +88,18 @@ export function Settings({ input, steam, accent, onAccent, onConnect, release, u
             <Focusable focused={grid.focusedId === "connect"} onAccept={onConnect} className="btn btn-primary">Connect Steam</Focusable>
           )}
         </section>
+
+        {lib && (
+          <section className="setting">
+            <h2 className="setting-title">Steam library</h2>
+            <p className="setting-line">
+              {lib.connected ? "Connected" : "Not connected"}
+              {lib.connected && syncedText(lib.lastSync) ? ` · ${syncedText(lib.lastSync)}` : ""}
+            </p>
+            <Focusable focused={grid.focusedId === "library"} onAccept={lib.connected ? onDisconnectLibrary : onConnectLibrary}
+              className={`btn${lib.connected ? "" : " btn-primary"}`}>{lib.connected ? "Disconnect" : "Connect"}</Focusable>
+          </section>
+        )}
 
         <section className="setting">
           <h2 className="setting-title">Accent color</h2>

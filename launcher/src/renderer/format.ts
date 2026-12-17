@@ -39,3 +39,14 @@ export function featured(games: Game[]): Game | undefined {
   const played = games.filter((g) => g.lastPlayed).sort(byRecent);
   return played[0] ?? [...games].sort(byTitle)[0];
 }
+
+/** "Just now", "5 minutes ago", "2 hours ago", "3 days ago" for a unix-seconds time. */
+export function syncedText(unixSeconds: number | null | undefined, now = Date.now()): string | null {
+  if (!unixSeconds) return null;
+  const s = Math.max(0, Math.floor(now / 1000 - unixSeconds));
+  if (s < 60) return "Synced just now";
+  const plural = (n: number, unit: string) => `Synced ${n} ${unit}${n === 1 ? "" : "s"} ago`;
+  if (s < 3600) return plural(Math.floor(s / 60), "minute");
+  if (s < 86_400) return plural(Math.floor(s / 3600), "hour");
+  return plural(Math.floor(s / 86_400), "day");
+}
