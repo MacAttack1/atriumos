@@ -23,6 +23,8 @@ function fakeBus(opts: { devices?: number; failDevice?: number } = {}) {
   const byTarget = new Map<string, Handler[]>();
   const setOn: number[] = []; // device index of every successful InterceptMode Set
   const ownerHandlers: Array<(name: string, oldOwner: string, newOwner: string) => void> = [];
+  const managerSets: string[] = []; // every property Set on the Manager object
+  const profiles: Array<{ idx: number; yaml: string }> = []; // every LoadProfileFromYaml
   const props = {
     Set: vi.fn(async (_iface: string, prop: string, v: { signature: string; value: number }) => {
       calls.push(`set:${prop}:${v.signature}:${v.value}`);
@@ -39,6 +41,7 @@ function fakeBus(opts: { devices?: number; failDevice?: number } = {}) {
         };
       }
       return {
+        LoadProfileFromYaml: vi.fn(async (yaml: string) => { profiles.push({ idx, yaml }); }),
         SetInterceptActivation: vi.fn(async (t: string[], target: string) => {
           calls.push(`activate:${idx}:${t.join(",")}:${target}`);
         }),
@@ -71,13 +74,23 @@ function fakeBus(opts: { devices?: number; failDevice?: number } = {}) {
         };
       }
       if (path.startsWith("/dbus/target")) return targetObj(path);
+      if (path === "/org/shadowblip/InputPlumber/Manager") {
+        return {
+          nodes: [],
+          getInterface: () => ({
+            Set: async (iface: string, prop: string, v: { signature: string; value: unknown }) => {
+              managerSets.push(`${iface}:${prop}:${v.signature}:${String(v.value)}`);
+            },
+          }),
+        };
+      }
       return deviceObj(Number(path.match(/(\d+)$/)?.[1] ?? 0));
     }),
   } as unknown as BusLike;
   /** Sends an event as if it came from device idx's D-Bus target. */
   const fire = (idx: number, ev: string, v = 1) => { for (const h of byTarget.get(`/dbus/target${idx}`) ?? []) h(ev, v); };
   const ownerChanged = (newOwner: string) => { for (const h of ownerHandlers) h("org.shadowblip.InputPlumber", ":1.1", newOwner); };
-  return { bus, calls, handlers, props, setOn, fire, ownerChanged, setDevices: (d: number[]) => { devs = d; } };
+  return { bus, calls, handlers, props, setOn, fire, ownerChanged, managerSets, profiles, setDevices: (d: number[]) => { devs = d; } };
 }
 
 describe("InputPlumber", () => {
@@ -254,4 +267,55 @@ describe("InputPlumber", () => {
     await ip.setMode("pass").then(() => { next = true; });
     expect(next).toBe(true);
   });
+
+  // The Steam Deck's InputPlumber profile ships with auto_manage off: unless the launcher asks,
+  // InputPlumber never takes the controller and no composite device ever appears.
+  it("asks InputPlumber to manage all devices when listening starts", async () => {
+    const { bus, managerSets } = fakeBus({ devices: 1 });
+    const ip = new InputPlumber(bus);
+    await ip.connect();
+    await ip.onAction(() => {});
+    expect(managerSets).toEqual(["org.shadowblip.InputManager:ManageAllDevices:b:true"]);
+  });
+
+  it("asks again when InputPlumber restarts", async () => {
+    const { bus, managerSets, ownerChanged } = fakeBus({ devices: 1 });
+    const ip = new InputPlumber(bus);
+    await ip.connect();
+    await ip.onAction(() => {});
+    ownerChanged(":1.9");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(managerSets).toHaveLength(2);
+  });
+
+  // The Deck's volume buttons come from its built-in keyboard, which InputPlumber folds into the
+  // controller. Under gamescope nothing else turns them into volume changes, in game or out.
+  it("loads a profile on each new device that sends the volume keys over D-Bus", async () => {
+    const { bus, profiles } = fakeBus({ devices: 2 });
+    const ip = new InputPlumber(bus);
+    await ip.connect();
+    await ip.onAction(() => {});
+    expect(profiles.map((p) => p.idx)).toEqual([0, 1]);
+    const yaml = profiles[0].yaml;
+    for (const [key, ev] of [["KeyVolumeUp", "ui_volume_up"], ["KeyVolumeDown", "ui_volume_down"], ["KeyMute", "ui_volume_mute"]]) {
+      expect(yaml).toMatch(new RegExp(`keyboard: ${key}\\s+target_events:\\s+- dbus: ${ev}`));
+    }
+    expect(yaml).toMatch(/^version: 1$/m);
+    expect(yaml).toMatch(/^kind: DeviceProfile$/m);
+  });
+
+  it("volume key presses go to the volume callback, in any mode, and never become actions", async () => {
+    const { bus, fire } = fakeBus({ devices: 1 });
+    const ip = new InputPlumber(bus);
+    await ip.connect();
+    const actions: InputAction[] = [];
+    const vol: string[] = [];
+    await ip.onAction((a) => actions.push(a), (k) => vol.push(k));
+    await ip.setMode("pass");
+    fire(0, "ui_volume_up"); fire(0, "ui_volume_up", 0);
+    fire(0, "ui_volume_down"); fire(0, "ui_volume_mute");
+    expect(vol).toEqual(["up", "down", "mute"]);
+    expect(actions).toEqual([]);
+  });
 });
+

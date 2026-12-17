@@ -4,9 +4,11 @@ HELPER="$BATS_TEST_DIRNAME/../system_files/usr/libexec/atrium/session-select-roo
 
 setup() {
   export ATRIUM_SDDM_CONF_DIR="$BATS_TEST_TMPDIR/sddm.conf.d"
+  export ATRIUM_PLM_CONF_DIR="$BATS_TEST_TMPDIR/plasmalogin.conf.d"
   export ATRIUM_NO_RESTART=1
   export ATRIUM_LOCK_FILE="$BATS_TEST_TMPDIR/default.lock"
   CONF="$ATRIUM_SDDM_CONF_DIR/zz-atrium-autologin.conf"
+  PLM_CONF="$ATRIUM_PLM_CONF_DIR/zz-atrium-autologin.conf"
 }
 
 @test "gaming writes atrium session" {
@@ -72,4 +74,22 @@ setup() {
   exec 9>&-
   [ "$status" -eq 0 ]
   [ ! -e "$CONF" ]
+}
+
+# Fedora 44+ replaced SDDM with Plasma Login Manager, which reads plasmalogin.conf.d.
+@test "gaming also writes Plasma Login Manager autologin" {
+  run "$HELPER" gaming deck
+  [ "$status" -eq 0 ]
+  grep -qx '\[Autologin\]' "$PLM_CONF"
+  grep -qx 'User=deck' "$PLM_CONF"
+  grep -qx 'Session=atrium-gaming.desktop' "$PLM_CONF"
+  grep -qx 'Relogin=true' "$PLM_CONF"
+}
+
+@test "desktop switch updates Plasma Login Manager too" {
+  "$HELPER" gaming deck
+  run "$HELPER" desktop deck
+  [ "$status" -eq 0 ]
+  grep -qx 'Session=plasma.desktop' "$PLM_CONF"
+  [ "$(find "$ATRIUM_PLM_CONF_DIR" -type f | wc -l)" -eq 1 ]
 }

@@ -46,6 +46,28 @@ else
   check "build.sh enables inputplumber" grep -q 'systemctl enable inputplumber.service' "$REPO/build_files/build.sh"
 fi
 
+# --- Device fixes: InputPlumber calls the launcher makes ---------------------------
+check "InputPlumber polkit rule installed" test -f "$(r /usr/share/polkit-1/rules.d/50-atriumos-inputplumber.rules)"
+if in_image; then
+  # The rule names InputPlumber's action ids; they must exist in the shipped InputPlumber.
+  for id in $(grep -oE '"org\.shadowblip\.[A-Za-z.]+"' /usr/share/polkit-1/rules.d/50-atriumos-inputplumber.rules | tr -d '"'); do
+    check "InputPlumber defines polkit action $id" grep -q "id=\"$id\"" /usr/share/polkit-1/actions/org.shadowblip.InputPlumber.policy
+  done
+fi
+
+# --- Steam Deck extras ---------------------------------------------------------------
+# Valve's speaker tuning for the Deck (Bazzite's steamdeck-dsp package).
+if in_image; then
+  check "package steamdeck-dsp installed" rpm -q steamdeck-dsp
+else
+  check "build.sh installs steamdeck-dsp" grep -qE 'dnf5 install .*\bsteamdeck-dsp\b' "$REPO/build_files/build.sh"
+fi
+# In Gaming Mode nothing takes over the power key the way Plasma does, so logind's default
+# (power off on a short press) would apply. A short press sleeps; a long press powers off.
+LOGIND_CONF="$(r /usr/lib/systemd/logind.conf.d/50-atriumos-power-key.conf)"
+check "logind: short power press sleeps" grep -qx 'HandlePowerKey=suspend' "$LOGIND_CONF"
+check "logind: long power press powers off" grep -qx 'HandlePowerKeyLongPress=poweroff' "$LOGIND_CONF"
+
 # --- Task 7 (launcher plan): system controls ---------------------------------
 if in_image; then
   for p in wireplumber NetworkManager bluez; do check "base provides $p" rpm -q "$p"; done

@@ -141,6 +141,11 @@ describe("SystemControls setters", () => {
     expect(await sent((c) => c.setBrightness(500))).toEqual([["brightnessctl", "set", "100%"]]);
     expect(await sent((c) => c.setBrightness(60))).toEqual([["brightnessctl", "set", "60%"]]);
   });
+  it("volumeKey steps 5% up to a 100% cap, down, and toggles mute", async () => {
+    expect(await sent((c) => c.volumeKey("up"))).toEqual([["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "5%+"]]);
+    expect(await sent((c) => c.volumeKey("down"))).toEqual([["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"]]);
+    expect(await sent((c) => c.volumeKey("mute"))).toEqual([["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]]);
+  });
   it("setVolume takes 0..100 and clamps to 0..1", async () => {
     expect(await sent((c) => c.setVolume(150))).toEqual([["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "1"]]);
     expect(await sent((c) => c.setVolume(-5))).toEqual([["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "0"]]);

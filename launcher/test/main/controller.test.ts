@@ -11,6 +11,7 @@ function setup(withInput = true) {
   const gamescope = {
     showOverlay: vi.fn(async (_w: number, _on: boolean) => {}), focusApp: vi.fn(async () => {}), focusLauncher: vi.fn(async () => {}),
     focusableApps: vi.fn(async () => apps),
+    retagSteamWindows: vi.fn(async (_launcher: number) => 0),
   };
   const input = { setMode: vi.fn(async (_m: string) => {}) };
   const steam = { launch: vi.fn(), closeGame: vi.fn(async () => {}) };
@@ -27,6 +28,24 @@ const gone = async (s: { c: SessionController }) => { for (let i = 0; i < 3; i++
 
 describe("SessionController", () => {
   it("starts at home", () => { expect(setup().c.state).toEqual({ kind: "home" }); });
+
+  it("every tick keeps Steam's windows from claiming the launcher's app id", async () => {
+    const s = setup();
+    await s.c.tick();
+    expect(s.gamescope.retagSteamWindows).toHaveBeenCalledWith(42);
+    s.c.launch(game);
+    await s.c.tick();
+    expect(s.gamescope.retagSteamWindows).toHaveBeenCalledTimes(2);
+  });
+
+  it("a failing retag does not stop the tick", async () => {
+    const s = setup();
+    s.gamescope.retagSteamWindows.mockRejectedValueOnce(new Error("xprop gone"));
+    s.c.launch(game);
+    s.setApps([620]);
+    await s.c.tick();
+    expect(s.c.state.kind).toBe("inGame");
+  });
 
   it("launch -> launching, then inGame once the app window exists", async () => {
     const s = setup();

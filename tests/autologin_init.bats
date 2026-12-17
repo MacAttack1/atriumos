@@ -4,10 +4,12 @@ INIT="$BATS_TEST_DIRNAME/../system_files/usr/libexec/atrium/autologin-init"
 
 setup() {
   export ATRIUM_SDDM_CONF_DIR="$BATS_TEST_TMPDIR/sddm.conf.d"
+  export ATRIUM_PLM_CONF_DIR="$BATS_TEST_TMPDIR/plasmalogin.conf.d"
   export ATRIUM_SESSION_SELECT_ROOT="$BATS_TEST_DIRNAME/../system_files/usr/libexec/atrium/session-select-root"
   export ATRIUM_PASSWD="$BATS_TEST_TMPDIR/passwd"
   export ATRIUM_LOCK_FILE="$BATS_TEST_TMPDIR/switch.lock"
   CONF="$ATRIUM_SDDM_CONF_DIR/zz-atrium-autologin.conf"
+  PLM_CONF="$ATRIUM_PLM_CONF_DIR/zz-atrium-autologin.conf"
 }
 
 @test "picks lowest human uid" {
@@ -60,4 +62,22 @@ EOF
   run "$INIT"
   grep -qx 'User=anna' "$CONF"
   grep -qx 'Session=atrium-gaming.desktop' "$CONF"
+}
+
+@test "first boot writes Plasma Login Manager autologin into gaming" {
+  printf 'anna:x:1000:1000::/home/anna:/bin/bash\n' > "$ATRIUM_PASSWD"
+  run "$INIT"
+  [ "$status" -eq 0 ]
+  grep -qx 'User=anna' "$PLM_CONF"
+  grep -qx 'Session=atrium-gaming.desktop' "$PLM_CONF"
+}
+
+@test "keeps the user from an existing Plasma Login Manager config" {
+  mkdir -p "$ATRIUM_PLM_CONF_DIR"
+  printf '[Autologin]\nUser=colby\nSession=plasma.desktop\nRelogin=true\n' > "$PLM_CONF"
+  printf 'anna:x:1000:1000::/home/anna:/bin/bash\n' > "$ATRIUM_PASSWD"
+  run "$INIT"
+  [ "$status" -eq 0 ]
+  grep -qx 'User=colby' "$PLM_CONF"
+  grep -qx 'Session=atrium-gaming.desktop' "$PLM_CONF"
 }
